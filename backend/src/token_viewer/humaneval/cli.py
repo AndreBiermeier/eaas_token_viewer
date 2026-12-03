@@ -1,5 +1,6 @@
 """Command-line entry point for the HumanEval+ exercise."""
 
+import gzip
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from typing import Any
 
 from token_viewer.humaneval.echo import echo_completion
 
-PATH_TO_TASK = Path("../samples/humaneval_0_task.json")
+PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
 PATH_TO_ANSWERS = Path("../answers/answers.json")
 
 
@@ -35,19 +36,24 @@ def save_answers(answers: dict[str, Any], path: str | Path) -> None:
         temporary_path.write_text(text, encoding="utf-8")
         temporary_path.replace(destination)
 
-def load_tasks
+def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
+    """Load tasks from a zipped file."""
+    tasks = {}
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        for line in file:
+            task = json.loads(line)
+            tasks[task["task_id"]] = task
+    return tasks
 
 def main() -> None:
     """Print the echo response for the bundled sample task."""
-    task_text = PATH_TO_TASK.read_text(encoding="utf-8")
-    task = json.loads(task_text)
-
+    tasks = load_tasks(PATH_TO_TASKS)
     answers = load_answers(PATH_TO_ANSWERS)
 
-    if not answers.get(task["task_id"]):
-        answers[task["task_id"]] = echo_completion(task["prompt"], task["canonical_solution"])
-
-    save_answers(answers, PATH_TO_ANSWERS)
+    for id, task in tasks.items():
+        if not answers.get(id):
+            answers[id] = echo_completion(task["prompt"], task["canonical_solution"])
+            save_answers(answers, PATH_TO_ANSWERS) # only safe, if answer is new
 
 
 if __name__ == "__main__":
