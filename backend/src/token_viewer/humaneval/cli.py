@@ -49,11 +49,14 @@ def main() -> None:
     """Print the echo response for the bundled sample task."""
     tasks = load_tasks(PATH_TO_TASKS)
     answers = load_answers(PATH_TO_ANSWERS)
-
+    new_answers = 0
     for id, task in tasks.items():
         if not answers.get(id):
             answers[id] = echo_completion(task["prompt"], task["canonical_solution"])
             save_answers(answers, PATH_TO_ANSWERS) # only safe, if answer is new
+            new_answers += 1
+    print(f"Saved {new_answers} new answers."
+          + f" {len(answers)-new_answers} old answers left unchanged.")
 
 
 if __name__ == "__main__":
