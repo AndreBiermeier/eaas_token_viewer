@@ -1,0 +1,24 @@
+# Local Python environment and caches.
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Provider keys live in .env (see .env.example): never commit them.
+.env
+.env.*
+!.env.example
+
+# Model files downloaded at run time: keep them in downloads/, out of Git.
+downloads/
+
+# The HumanEval+ comparison's store: your runs, in a design of your own
+# (HUMANEVAL.md). It stays out of Git; a run you share goes out as an export,
+# committed only after a key scan (HUMANEVAL.md, section 7).
+runs/
