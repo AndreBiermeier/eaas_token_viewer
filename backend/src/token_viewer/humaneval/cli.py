@@ -1,7 +1,9 @@
 """Command-line entry point for the HumanEval+ exercise."""
 
+import argparse
 import gzip
 import json
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -10,6 +12,7 @@ from token_viewer.humaneval.echo import echo_completion
 
 PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
 PATH_TO_ANSWERS = Path("../answers/answers.json")
+PATH_TO_REGISTRY = Path("registry.toml")
 
 
 def load_answers(path: str | Path) -> dict[str, Any]:
@@ -36,8 +39,9 @@ def save_answers(answers: dict[str, Any], path: str | Path) -> None:
         temporary_path.write_text(text, encoding="utf-8")
         temporary_path.replace(destination)
 
+
 def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
-    """Load tasks from a zipped file."""
+    """Load tasks from the gzip-compressed JSON Lines dataset."""
     tasks = {}
     with gzip.open(path, "rt", encoding="utf-8") as file:
         for line in file:
@@ -45,18 +49,42 @@ def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
             tasks[task["task_id"]] = task
     return tasks
 
+
 def main() -> None:
-    """Print the echo response for the bundled sample task."""
+    """Parse command-line arguments and generate the selected answers."""
+    parser = argparse.ArgumentParser(description="Manage HumanEval+ runs.")
+    commands = parser.add_subparsers(required=True)
+    generate_parser = commands.add_parser("generate", help="Generate answers.")
+    generate_parser.add_argument("experiment", help="Entry in registry.toml")
+    generate_parser.add_argument(
+        "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all tasks)"
+    )
+    args = parser.parse_args()
+
+    with PATH_TO_REGISTRY.open("rb") as registry_file:
+        registry = tomllib.load(registry_file)
+    experiment = registry.get(args.experiment)
+    if experiment is None:
+        generate_parser.error(f"unknown registry entry {args.experiment!r}")
+    if experiment.get("route") != "echo":
+        generate_parser.error(f"unsupported generation route for {args.experiment!r}")
+
     tasks = load_tasks(PATH_TO_TASKS)
+    task_ids: list[str] = list(dict.fromkeys(args.task_ids)) or list(tasks)
+    missing_ids = [task_id for task_id in task_ids if task_id not in tasks]
+    if missing_ids:
+        generate_parser.error(f"unknown task IDs: {', '.join(missing_ids)}")
+
     answers = load_answers(PATH_TO_ANSWERS)
-    new_answers = 0
-    for id, task in tasks.items():
-        if not answers.get(id):
-            answers[id] = echo_completion(task["prompt"], task["canonical_solution"])
-            save_answers(answers, PATH_TO_ANSWERS) # only safe, if answer is new
-            new_answers += 1
-    print(f"Saved {new_answers} new answers."
-          + f" {len(answers)-new_answers} old answers left unchanged.")
+    saved = 0
+    for task_id in task_ids:
+        if task_id in answers:
+            continue
+        task = tasks[task_id]
+        answers[task_id] = echo_completion(task["prompt"], task["canonical_solution"])
+        save_answers(answers, PATH_TO_ANSWERS)
+        saved += 1
+    print(f"{saved} saved, {len(task_ids) - saved} reused.")
 
 
 if __name__ == "__main__":
