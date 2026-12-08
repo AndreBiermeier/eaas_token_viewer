@@ -86,6 +86,12 @@ Each step ends with something that runs, so your group can stop at any point and
 - An import command brings the shared run into your store from EvalPlus's own layout: one top folder with a folder per task and its program, and the generation's settings in `args.txt`. Nothing about the requests was recorded, and your provenance says so.
 - The comparison page shows the echo run and the shared run side by side, through your own comparison controller, plugged in with one change in `humaneval/wiring.py`.
 
+**Commands implemented so far** (run from `backend/`):
+
+- `uv run humaneval download` — downloads and verifies the three HumanEval+ files and the shared run.
+- `uv run humaneval generate echo HumanEval/0` — generates or reuses the answer for `HumanEval/0`.
+- `uv run humaneval generate echo` — generates or reuses answers for all 164 tasks; run it again to demonstrate reuse.
+
 <details>
 <summary>Check your reasoning</summary>
 
