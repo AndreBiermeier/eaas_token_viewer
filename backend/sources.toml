@@ -1,9 +1,8 @@
 # Where the comparison's data comes from: pinned URLs, sizes and SHA-256.
 #
-# Starter: nothing reads this file yet. Yours: download each file into
-# backend/downloads/, under the name in `file`, which is the last part of
-# its URL; Git ignores the folder. Check size and SHA-256 before you read a
-# file. Never re-host these files: point to them.
+# Download the HumanEval+ files and shared run into backend/downloads/,
+# under `file`; check size and SHA-256 before reading. The two more_runs
+# are optional sample sets for a later menu step. Never re-host these files.
 # All values read on 29 November 2026.
 
 [humanevalplus]
