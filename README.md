@@ -8,6 +8,29 @@ Starter: this repository is a shell that runs end to end before any token logic 
 
 Starter: the second exercise turns this repository into a small HumanEval+ comparison, a second page beside the token viewer. [HUMANEVAL.md](HUMANEVAL.md) says what it adds, how to run it and what is yours; the task is in [HUMANEVAL_TASK.md](HUMANEVAL_TASK.md). In a repository made for the second exercise, the token viewer's _Yours_ lines and Starter notes below stay as they are: the comparison gets a README section of its own, as the task sheet's "What your README holds" lists, and the presentation runs from HUMANEVAL.md.
 
+## HumanEval+ comparison
+
+The comparison's guide and commands are in [HUMANEVAL.md](HUMANEVAL.md). This section records its implementation decisions.
+
+### Step 1: store design
+
+The experiment is the registry entry and its generation identity: the route, model, prompt template and sent settings that determine answers. A run is one concrete answer set for that experiment. Each run gets its own folder under `backend/runs/`; its `run.json` records its unique run id, source, dataset and generation identity. The registry defines the experiment, so there is no duplicate experiment JSON. Two runs may share one generation identity; changing the model or settings creates a different identity. Repeating generation resumes or reuses the existing run; a deliberate repeat creates another run.
+
+Each answer is a separate JSON file under `answers/`, named for its task, and follows the answer record format shown in [samples/](samples/). This lets generation reuse completed tasks and continue after interruption without rewriting a large file. The folder layout is:
+
+```text
+backend/runs/<run-id>/
+    run.json
+    answers/<task-id>.json
+    verdicts/<verdict-identity>/
+        verdict.json
+        <task-id>.json
+```
+
+Verdicts are kept separate for each verdict identity, so a corrected runner can grade the same answers again. Scores are calculated from the stored verdicts, not duplicated in another file. Import and export translate the per-task answer and verdict files to the exchange format's `answers.jsonl` and `verdicts.jsonl`.
+
+JSON is written to a temporary file beside its destination and moved into place with `Path.replace`. A process interruption therefore leaves the previous complete file intact; an unfinished `.tmp` file is never read as an answer. On Windows, a locked destination is retried five times; if it remains locked, the error is surfaced and the existing file stays intact. The store lives in `backend/runs/`, which Git already ignores.
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.

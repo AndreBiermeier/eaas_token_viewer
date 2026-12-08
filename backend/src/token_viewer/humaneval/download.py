@@ -31,13 +31,14 @@ def download_sources(
     destination: Path,
     download: Callable[[str, Path], None] | None = None,
 ) -> list[Path]:
-    """Download and verify all pinned data files, reusing existing valid files."""
+    """Download and verify the HumanEval+ files and shared run."""
     with sources.open("rb") as file:
         config = tomllib.load(file)
 
     entries = config["humanevalplus"]["files"] + [config["shared_run"]]
 
     if download is None:
+
         def download(url: str, path: Path) -> None:
             urllib.request.urlretrieve(url, path)  # noqa: S310 - URL checked above.
 

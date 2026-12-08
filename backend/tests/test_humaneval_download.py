@@ -17,14 +17,12 @@ def test_downloads_required_files_and_reuses_verified_files(tmp_path: Path) -> N
     records: list[str] = []
     for name, payload in payloads.items():
         section = (
-            "[[humanevalplus.files]]"
-            if name.startswith("dataset")
-            else "[shared_run]"
+            "[[humanevalplus.files]]" if name.startswith("dataset") else "[shared_run]"
         )
         checksum = hashlib.sha256(payload).hexdigest()
         records.append(
             f'{section}\nfile = "{name}"\nurl = "https://example.test/{name}"\n'
-            f"bytes = {len(payload)}\nsha256 = \"{checksum}\""
+            f'bytes = {len(payload)}\nsha256 = "{checksum}"'
         )
     records.append(
         '[[more_runs]]\nfile = "later.zip"\nurl = "https://example.test/later.zip"'
@@ -50,7 +48,7 @@ def test_downloads_required_files_and_reuses_verified_files(tmp_path: Path) -> N
 def test_rejects_a_download_with_the_wrong_checksum(tmp_path: Path) -> None:
     sources: Path = tmp_path / "sources.toml"
     sources.write_text(
-        '[humanevalplus]\n[[humanevalplus.files]]\n'
+        "[humanevalplus]\n[[humanevalplus.files]]\n"
         'file = "dataset.gz"\nurl = "https://example.test/dataset.gz"\n'
         'bytes = 3\nsha256 = "wrong"\n\n[shared_run]\n'
         'file = "run.zip"\nurl = "https://example.test/run.zip"\n'
