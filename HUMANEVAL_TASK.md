@@ -91,6 +91,7 @@ Each step ends with something that runs, so your group can stop at any point and
 - `uv run humaneval download` — downloads and verifies the three HumanEval+ files and the shared run.
 - `uv run humaneval generate echo HumanEval/0` — generates or reuses the answer for `HumanEval/0`.
 - `uv run humaneval generate echo` — generates or reuses answers for all 164 tasks; run it again to demonstrate reuse.
+- `uv run humaneval import` — verifies and imports the shared GPT-4 run as `source: "imported"`.
 
 <details>
 <summary>Check your reasoning</summary>
