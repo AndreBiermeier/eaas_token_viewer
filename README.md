@@ -37,6 +37,10 @@ The current generate command supports the `echo` registry entry: run `uv run hum
 
 The comparison page reads stored runs through `StoreComparisonController`, showing the Echo run on the left and the imported GPT-4 run on the right by default. It displays each task's input and recorded output; scores and verdicts remain ungraded until step 2.
 
+### Step 2: runner execution
+
+`runner.py` starts one child process per answer and oracle, using `runner/.venv` and a fresh temporary working folder. The base oracle uses `base_input`; the plus oracle uses both `base_input` and the additional `plus_input` cases. `HumanEval/32` is excluded from plus because some pinned plus inputs have a zero highest-degree coefficient, violating that task's contract. The stored Echo run passes 164/164 base tasks and 163/163 plus tasks. Each run has a 30-second limit and receives a minimal environment without backend keys. This is process isolation, not a full sandbox; see [HUMANEVAL.md, section 6](HUMANEVAL.md#6-the-tests-without-docker). Verdict storage and scoring are still to come.
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.
