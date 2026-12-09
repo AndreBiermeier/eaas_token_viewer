@@ -35,11 +35,13 @@ JSON is written to a temporary file beside its destination and moved into place 
 
 The current generate command supports the `echo` registry entry: run `uv run humaneval generate echo [task-id ...]` from `backend/`. Omit task ids to generate the full dataset. It verifies the dataset against `sources.toml`, writes one answer per task and reuses completed answers on later calls. Other model routes are added in step 3.
 
-The comparison page reads stored runs through `StoreComparisonController`, showing the Echo run on the left and the imported GPT-4 run on the right by default. It displays each task's input and recorded output; scores and verdicts remain ungraded until step 2.
+The comparison page reads stored runs through `StoreComparisonController`, showing the Echo run on the left and the imported GPT-4 run on the right by default. It displays each task's input and recorded output. The grade command can calculate verdicts on demand, but the page remains ungraded until those verdicts are persisted.
 
 ### Step 2: runner execution
 
-`runner.py` starts one child process per answer and oracle, using `runner/.venv` and a fresh temporary working folder. The base oracle uses `base_input`; the plus oracle uses both `base_input` and the additional `plus_input` cases. `HumanEval/32` is excluded from plus because some pinned plus inputs have a zero highest-degree coefficient, violating that task's contract. The stored Echo run passes 164/164 base tasks and 163/163 plus tasks. Each run has a 30-second limit and receives a minimal environment without backend keys. This is process isolation, not a full sandbox; see [HUMANEVAL.md, section 6](HUMANEVAL.md#6-the-tests-without-docker). Verdict storage and scoring are still to come.
+`runner.py` starts one child process per answer and oracle, using `runner/.venv` and a fresh temporary working folder. The base oracle uses `base_input`; the plus oracle uses both `base_input` and the additional `plus_input` cases. `HumanEval/32` is excluded from plus because some pinned plus inputs have a zero highest-degree coefficient, violating that task's contract. The stored Echo run passes 164/164 base tasks and 163/163 plus tasks. Each run has a 30-second limit and receives a minimal environment without backend keys. This is process isolation, not a full sandbox; see [HUMANEVAL.md, section 6](HUMANEVAL.md#6-the-tests-without-docker). Verdict storage, pass@1 scoring and cross-run comparison are still to come.
+
+Run `uv run humaneval grade echo` from `backend/` to grade the saved Echo answers against both oracles. It reads the pinned dataset and the stored run, prints each task's status and cause, then prints the pass counts. Verdicts are not persisted yet.
 
 ## 1. Run everything
 

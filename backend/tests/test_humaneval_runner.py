@@ -1,7 +1,12 @@
 """Tests for running one answer against one HumanEval oracle."""
 
+import gzip
+import json
+from pathlib import Path
+
 import pytest
 
+from token_viewer.humaneval.extract import extract_code
 from token_viewer.humaneval.runner import RunnerError, run_oracle
 
 TASK = {
@@ -76,3 +81,32 @@ def test_time_limit_returns_a_timeout_verdict() -> None:
 def test_rejects_non_positive_time_limits() -> None:
     with pytest.raises(RunnerError):
         run_oracle(TASK, "def double(value): return value", "base", timeout_seconds=0)
+
+
+def test_downloaded_task_and_echo_answer_pass_both_oracles() -> None:
+    backend = Path(__file__).resolve().parents[1]
+    dataset_path = backend / "downloads" / "HumanEvalPlus.jsonl.gz"
+    if not dataset_path.is_file():
+        pytest.skip("Run `uv run humaneval download` in backend to get HumanEval+.")
+
+    task = None
+    with gzip.open(dataset_path, "rt", encoding="utf-8") as dataset:
+        for line in dataset:
+            if line.strip():
+                record = json.loads(line)
+                if record["task_id"] == "HumanEval/0":
+                    task = record
+                    break
+    assert task is not None, "HumanEval/0 was not found in the downloaded dataset."
+
+    answer_path = backend.parent / "samples" / "humaneval_0_answer_echo.json"
+    answer = json.loads(answer_path.read_text(encoding="utf-8"))
+    assert answer["task_id"] == task["task_id"]
+    code = extract_code(answer["final"]["content"])
+    assert code is not None
+
+    base = run_oracle(task, code, "base")
+    plus = run_oracle(task, code, "plus")
+
+    assert base.status == "passed", base.detail
+    assert plus.status == "passed", plus.detail

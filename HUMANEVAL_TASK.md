@@ -115,6 +115,13 @@ Stop the command in the middle and run it again: it must continue, not start ove
 
 Ruff's security rules will flag your runner: `S603` for starting a process, `S102` for `exec`. That is expected. Suppress them only line by line, with a reason, as `HUMANEVAL.md`, section 6, shows.
 
+**Commands implemented so far for this milestone** (run each from the directory shown):
+
+- From `runner/`, `uv sync` — sets up the separate runner environment; needed once.
+- From `backend/`, `uv run pytest tests\test_humaneval_runner.py` — runs the runner tests. If the dataset is downloaded, this also tests HumanEval/0 with a sample Echo answer and both oracles; otherwise that integration test is skipped.
+- From `backend/`, `uv run humaneval grade echo` — grades all saved Echo answers and prints a row per task and oracle, followed by the pass counts. It does not save verdicts yet. Requires the downloaded dataset and a saved Echo run from step 1.
+- From `backend/`, `uv run humaneval grade <run-id>` — grades a specific Echo run if multiple matching runs exist; replace `<run-id>` with the run folder name.
+
 <details>
 <summary>Check your reasoning</summary>
 
