@@ -16,6 +16,8 @@ The comparison's guide and commands are in [HUMANEVAL.md](HUMANEVAL.md). This se
 
 The experiment is the registry entry and its generation identity: the route, model, prompt template and sent settings that determine answers. A run is one concrete answer set for that experiment. Each run gets its own folder under `backend/runs/`; its `run.json` records its unique run id, source, dataset and generation identity. The registry defines the experiment, so there is no duplicate experiment JSON. The identity hashes the registry entry except `price`, plus the dataset file and SHA-256; price does not affect an answer. Changing the model or settings creates a different identity. A normal repeat resumes or reuses the same run. A separate deliberate repeat is a later feature and will use another run id.
 
+For a generated run, those identity fields are serialized as canonical JSON (sorted keys, compact separators), hashed with SHA-256, and shortened to the first 12 hexadecimal characters. The folder name is `<experiment-key>-<short-hash>`, for example `echo-<short-hash>`. An imported run uses the pinned shared-run name as its prefix and hashes the archive and dataset identities instead, for example `gpt-4_temp_0.0-<short-hash>`.
+
 Each answer is a separate JSON file under `answers/`, named for its task, and follows the answer record format shown in [samples/](samples/). This lets generation reuse completed tasks and continue after interruption without rewriting a large file. The folder layout is:
 
 ```text
@@ -32,6 +34,8 @@ Verdicts are kept separate for each verdict identity, so a corrected runner can 
 JSON is written to a temporary file beside its destination and moved into place with `Path.replace`. A process interruption therefore leaves the previous complete file intact; an unfinished `.tmp` file is never read as an answer. On Windows, a locked destination is retried five times; if it remains locked, the error is surfaced and the existing file stays intact. The store lives in `backend/runs/`, which Git already ignores.
 
 The current generate command supports the `echo` registry entry: run `uv run humaneval generate echo [task-id ...]` from `backend/`. Omit task ids to generate the full dataset. It verifies the dataset against `sources.toml`, writes one answer per task and reuses completed answers on later calls. Other model routes are added in step 3.
+
+The comparison page reads stored runs through `StoreComparisonController`, showing the Echo run on the left and the imported GPT-4 run on the right by default. It displays each task's input and recorded output; scores and verdicts remain ungraded until step 2.
 
 ## 1. Run everything
 
