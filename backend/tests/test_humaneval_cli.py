@@ -1,0 +1,60 @@
+"""Tests for the HumanEval+ command-line interface."""
+
+import gzip
+import json
+import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from token_viewer.humaneval import cli
+from token_viewer.humaneval.echo import echo_completion
+
+
+def test_generate_echo_resumes_after_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry = tmp_path / "registry.toml"
+    registry.write_text('[echo]\nroute = "echo"\n', encoding="utf-8")
+    dataset = tmp_path / "tasks.jsonl.gz"
+    task_ids = ["HumanEval/0", "HumanEval/1"]
+    prompt = "def solve():\n"
+    with gzip.open(dataset, "wt", encoding="utf-8") as file:
+        for number, task_id in enumerate(task_ids):
+            task = {
+                "task_id": task_id,
+                "prompt": prompt,
+                "canonical_solution": f"    return {number}\n",
+            }
+            file.write(json.dumps(task) + "\n")
+
+    answers_path = tmp_path / "runs" / "echo" / "answers.json"
+    monkeypatch.setattr(cli, "PATH_TO_REGISTRY", registry)
+    monkeypatch.setattr(cli, "PATH_TO_TASKS", dataset)
+    monkeypatch.setattr(cli, "PATH_TO_ANSWERS", answers_path)
+    monkeypatch.setattr(sys, "argv", ["humaneval", "generate", "echo", *task_ids])
+    real_save = cli.save_answers
+
+    def save_then_interrupt(answers: dict[str, Any], path: str | Path) -> None:
+        real_save(answers, path)
+        raise KeyboardInterrupt("simulated interruption after saving")
+
+    with (
+        patch.object(cli, "save_answers", side_effect=save_then_interrupt),
+        pytest.raises(KeyboardInterrupt, match="simulated interruption after saving"),
+    ):
+        cli.main()
+
+    before_restart = cli.load_answers(answers_path)
+    assert list(before_restart) == [task_ids[0]]
+
+    with patch.object(cli, "echo_completion", wraps=echo_completion) as generate:
+        cli.main()
+
+    generate.assert_called_once_with(prompt, "    return 1\n")
+    after_restart = cli.load_answers(answers_path)
+    assert set(after_restart) == set(task_ids)
+    assert after_restart[task_ids[0]] == before_restart[task_ids[0]]
+    assert capsys.readouterr().out == "1 saved, 1 reused.\n"

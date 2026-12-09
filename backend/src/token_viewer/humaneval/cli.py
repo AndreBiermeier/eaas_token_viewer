@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZipFile
 from token_viewer.humaneval.echo import echo_completion
 
 PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
-RUNS_DIRECTORY = Path("../answers")
+RUNS_DIRECTORY = Path("runs")
 PATH_TO_ANSWERS = RUNS_DIRECTORY / "echo" / "answers.json"
 PATH_TO_REGISTRY = Path("registry.toml")
 
