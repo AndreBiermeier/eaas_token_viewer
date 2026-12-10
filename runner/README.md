@@ -13,6 +13,6 @@ Your runner then starts this environment's interpreter directly, never through `
 - Windows: `runner/.venv/Scripts/python.exe`
 - macOS, Linux and WSL: `runner/.venv/bin/python`
 
-Starter: the runner itself is yours: the part of your back end that starts one child process per answer and oracle, and the child script that process runs. [HUMANEVAL.md](../HUMANEVAL.md#6-the-tests-without-docker) says what the runner must do and what it does not protect.
+The backend launcher starts `run_task.py` once per answer and oracle. The worker reads a JSON request and writes a JSON verdict in its temporary working folder. [Launcher](../backend/src/token_viewer/humaneval/runner.py) · [Worker](run_task.py) · [Runner limits](../HUMANEVAL.md#6-the-tests-without-docker)
 
 In WSL, set this environment up inside WSL, as the back end: never share `.venv` with Windows.

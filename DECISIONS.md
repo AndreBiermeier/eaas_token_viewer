@@ -26,3 +26,6 @@
   ````
 
   The AST sees an assignment in the first block and a call in the second. The entry-point check looks for `def` or `async def`, so extraction falls back to the first block. That gives the runner a callable named `add` to test.
+
+- **Runner.** The CLI starts the pinned runner interpreter once per runnable answer and test suite, with a fresh temporary working folder, a 30-second limit, and a minimal environment free of provider credentials. The worker loads the saved program in its own namespace. It loads the benchmark prompt and test code together in a separate namespace so helpers such as `encode_cyclic` are available to the tests. It also binds the real candidate under its task name for tests like `HumanEval/33` that call it directly. The worker has the filesystem and network access of the current user. [Launcher](backend/src/token_viewer/humaneval/runner.py) · [Worker](runner/run_task.py)
+- **Runner checks.** Echo passed all 164 base tests and all 163 included plus tests. GPT-4 passed 146 of 164 base tests and 133 of 163 included plus tests in this local run. The runner tests check timeouts, failure causes, prompt helpers, and separation of the answer and test namespaces. [Runner tests](backend/tests/test_humaneval_runner.py)

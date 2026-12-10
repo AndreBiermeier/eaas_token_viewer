@@ -17,7 +17,8 @@ def test_grade_inputs_keep_the_selected_suites_and_the_plus_exclusion() -> None:
     base_test = "def check(candidate):\n    assert candidate() == 1\n"
     plus_test = "def check(candidate):\n    assert type(candidate()) is int\n"
     tasks = {
-        task_id: {"entry_point": "solve", "test": base_test} for task_id in run.answers
+        task_id: {"entry_point": "solve", "prompt": "", "test": base_test}
+        for task_id in run.answers
     }
     plus = {task_id: {"test": plus_test} for task_id in run.answers}
 

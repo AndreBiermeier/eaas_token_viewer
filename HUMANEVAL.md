@@ -69,6 +69,14 @@ uv run python -m token_viewer.humaneval.cli import downloads/gpt-4_temp_0.0.zip
 
 `generate echo` saves the reference answers and reuses tasks already saved. Append task IDs such as `HumanEval/0` to limit the run to those tasks. `import` loads the shared GPT-4 answers and their archive settings. Open `/humaneval.html` to inspect both runs.
 
+After setting up `runner/`, grade one saved answer from `backend/`.
+
+```console
+uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
+```
+
+`grade` runs each selected answer and suite in a child process and prints verdicts and counts. Omit `--oracle` to select both base and plus, or use `--oracle plus` for plus alone. Omit the task IDs to select every saved answer in the run. Saving verdicts and reusing them are the next grading step.
+
 **Debugging the comparison.** For one click, stop the back end, keep Vite running, and start **Full stack: back end + comparison page** under **Run and Debug**, as in section 3 of the README. First breakpoints: in the page, the handler for a click on a task, in `drawTasks` in `frontend/src/humaneval/main.ts`; in the back end, the route `select_task` in `humaneval/api.py`, then your controller's `select_task`.
 
 For one grading, add a configuration of your own to `backend/.vscode/launch.json`, like **Back end: uvicorn** but with your command's module and arguments, for example:
@@ -191,7 +199,7 @@ Answers with status `error` or `missing` are not graded and do not enter a denom
 
 ## 6. The tests without Docker
 
-**From an answer to code.** The tests call a Python function; a chat answer is text. `extract_code` in `humaneval/extract.py` cuts the code out of an answer's content with three minimal rules: the first closed Python block; else the whole content, if it holds no backticks at all, as EvalPlus's archive does; else no code. On the echo's answers and on the shared run, these rules find the code. They are not enough everywhere: an answer can be right as text and still give no code, or the wrong code, because its form is not what the rules expect, and the verdict then blames the model for the parser's failure. Such false zeros change your counts and every comparison built on them. The extraction's tests show two such answers. Find more, decide what to do about them, give every change a new `EXTRACTOR_VERSION`, and never search the reasoning for code.
+**From an answer to code.** The tests call a Python function. `extract_code` in `humaneval/extract.py` reads the saved answer content and keeps bare programs as supplied. For Markdown, it accepts closing backticks immediately after the final line of code. If there are several Python blocks, it prefers one defining the benchmark entry point and otherwise uses the first eligible block. The extractor tests cover both Markdown cases, and `EXTRACTOR_VERSION` identifies these rules for later verdict reuse.
 
 Your runner executes model code. The task sheet lists what it must do: one child process of the runner environment per answer and oracle, a time limit, a fresh temporary folder, an environment without any key, and never in the back end's process. Start the runner environment's interpreter directly, `runner/.venv/Scripts/python.exe` on Windows and `runner/.venv/bin/python` elsewhere, never through `uv run` for each task. These paths start at the repository folder: from a command in `backend`, they begin with `../runner`.
 

@@ -3,6 +3,7 @@
 import argparse
 import re
 import tomllib
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -10,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
 from token_viewer.humaneval.extract import EXTRACTOR_VERSION
-from token_viewer.humaneval.grade import TaskRecords, prepare_grade_inputs
+from token_viewer.humaneval.grade import TaskRecords, grade_answer, prepare_grade_inputs
 from token_viewer.humaneval.store import (
     ECHO_RUN,
     RunStore,
@@ -31,7 +32,7 @@ from token_viewer.humaneval.store import (
 from token_viewer.humaneval.store import (
     save_answers as save_answers,
 )
-from token_viewer.humaneval.vocabulary import Oracle
+from token_viewer.humaneval.vocabulary import Oracle, VerdictStatus
 
 PATH_TO_ANSWERS = RUNS_DIRECTORY / ECHO_RUN / "answers.json"
 PATH_TO_REGISTRY = Path("registry.toml")
@@ -158,7 +159,7 @@ def _generate_answers(
 
 
 def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> None:
-    """Prepare grading inputs and print the selected code and test status."""
+    """Run the selected suites and print verdicts and counts."""
     run = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read_run(run_key)
     tasks = load_tasks(PATH_TO_TASKS)
     suites: dict[Oracle, TaskRecords] = {}
@@ -168,18 +169,27 @@ def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> N
         suites["plus"] = load_tasks(PATH_TO_PLUS_TASKS)
 
     inputs = prepare_grade_inputs(run, tasks, task_ids, suites=suites)
-    print(f"Prepared grading inputs for {run.key!r} ({len(inputs)} selected).")
+    counts = {name: Counter[VerdictStatus]() for name in suites}
+    print(
+        f"Grading {run.key!r} ({len(inputs)} selected, extractor {EXTRACTOR_VERSION}).",
+        flush=True,
+    )
     for item in inputs:
-        print(
-            f"{item.task_id} -> {item.entry_point} (answer status {item.answer.status})"
-        )
-        code_status = "extracted" if item.code is not None else "unavailable"
-        print(f"  code {code_status} (extractor {EXTRACTOR_VERSION})")
         for test in item.tests:
-            if test.exclusion is not None:
-                print(f"  {test.oracle} excluded: {test.exclusion}")
-            else:
-                print(f"  {test.oracle} tests selected")
+            verdict = grade_answer(item, test)
+            counts[test.oracle][verdict.status] += 1
+            line = f"{item.task_id} {test.oracle} {verdict.status}"
+            if verdict.cause and verdict.cause != verdict.status:
+                line += f" ({verdict.cause})"
+            if verdict.detail:
+                line += f" - {verdict.detail}"
+            print(line, flush=True)
+
+    for name, count in counts.items():
+        print(
+            f"{name}: {count['passed']} passed, {count['failed']} failed, "
+            f"{count['excluded']} excluded, {count['not_graded']} ungraded."
+        )
 
 
 def main() -> None:
@@ -195,9 +205,7 @@ def main() -> None:
     import_parser.add_argument(
         "archive", type=Path, help="Path to the EvalPlus ZIP file"
     )
-    grade_parser = commands.add_parser(
-        "grade", help="Prepare saved answers for grading."
-    )
+    grade_parser = commands.add_parser("grade", help="Grade saved answers.")
     grade_parser.add_argument("run", metavar="RUN_ID", help="Saved run folder name")
     grade_parser.add_argument(
         "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all saved)"

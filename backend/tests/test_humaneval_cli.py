@@ -11,6 +11,7 @@ import pytest
 
 from token_viewer.humaneval import cli
 from token_viewer.humaneval.echo import echo_completion
+from token_viewer.humaneval.runner import Verdict
 
 
 def test_generate_echo_resumes_after_interruption(
@@ -75,6 +76,7 @@ def test_grade_matches_only_the_selected_task(
                     {
                         "task_id": task_id,
                         "entry_point": entry_point,
+                        "prompt": f'def {entry_point}():\n    """Return a number."""\n',
                         "test": "def check(candidate):\n    assert candidate() == 1\n",
                     }
                 )
@@ -98,12 +100,19 @@ def test_grade_matches_only_the_selected_task(
         sys, "argv", ["humaneval", "grade", "echo", "HumanEval/1", "--oracle", "base"]
     )
 
-    cli.main()
+    with patch.object(
+        cli, "grade_answer", return_value=Verdict(status="passed", cause="passed")
+    ) as grade:
+        cli.main()
 
+    grade.assert_called_once()
+    task, suite = grade.call_args.args
+    assert task.task_id == "HumanEval/1"
+    assert task.entry_point == "second"
+    assert suite.oracle == "base"
     assert capsys.readouterr().out.splitlines() == [
-        "Prepared grading inputs for 'echo' (1 selected).",
-        "HumanEval/1 -> second (answer status ok)",
-        "  code extracted (extractor 2)",
-        "  base tests selected",
+        "Grading 'echo' (1 selected, extractor 2).",
+        "HumanEval/1 base passed",
+        "base: 1 passed, 0 failed, 0 excluded, 0 ungraded.",
     ]
     assert answers_path.read_bytes() == before
