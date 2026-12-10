@@ -18,6 +18,8 @@ Echo passes 164/164 base and 163/163 plus. The imported GPT-4 run passes 146/164
 
 The Nemotron experiment uses OpenRouter's free variant with thinking off. Its first 20 tasks passed 20/20 base and 20/20 plus. All 20 responses reported zero reasoning tokens and returned no reasoning text. Generation records failed attempts and retries those tasks on a later invocation. It stops on rate limits or request errors that require intervention and reports a retry time when available. [Commands](HUMANEVAL.md#2-run-it) · [Generation decisions](DECISIONS.md#milestone-3)
 
+The page opens with Nemotron and GPT-4 when both are available. Across their shared 20 tasks, GPT-4 passes 20/20 base and 19/20 plus. The page shows the exact saved Nemotron request and separates the declared checkpoint revision from the provider and model named in the responses. Use `status` to check coverage and `export` to share a checked run folder. A teammate can import it and use the saved verdicts directly. [Commands](HUMANEVAL.md#2-run-it) · [Sharing decisions](DECISIONS.md#milestone-4)
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.

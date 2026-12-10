@@ -9,6 +9,18 @@ when each one applies.
 from collections.abc import Mapping
 from typing import Literal, TypeAlias
 
+SAMPLING_FIELDS = (
+    "temperature",
+    "top_p",
+    "top_k",
+    "min_p",
+    "presence_penalty",
+    "frequency_penalty",
+    "repetition_penalty",
+    "seed",
+    "max_tokens",
+)
+
 Side: TypeAlias = Literal["left", "right"]
 """One of the page's two sides."""
 

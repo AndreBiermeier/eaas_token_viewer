@@ -1,5 +1,6 @@
 """Build the comparison page's view model from locally saved runs."""
 
+import json
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -8,14 +9,21 @@ from token_viewer.humaneval.store import (
     ECHO_RUN,
     SHARED_RUN,
     RunStore,
+    StoredAnswer,
     StoredRun,
     StoreSnapshot,
 )
-from token_viewer.humaneval.verdicts import SavedVerdict, VerdictBatch, VerdictStore
+from token_viewer.humaneval.verdicts import (
+    SavedVerdict,
+    VerdictBatch,
+    VerdictStore,
+    hash_json,
+)
 from token_viewer.humaneval.view_models import (
     ComparisonViewModel,
     ExperimentOption,
     InputView,
+    MessageView,
     OutputView,
     Provenance,
     ReportedCount,
@@ -30,7 +38,13 @@ from token_viewer.humaneval.view_models import (
     VerdictCell,
     VerdictView,
 )
-from token_viewer.humaneval.vocabulary import OWNER, Oracle, RunState, Side
+from token_viewer.humaneval.vocabulary import (
+    OWNER,
+    SAMPLING_FIELDS,
+    Oracle,
+    RunState,
+    Side,
+)
 
 _ORACLES: tuple[Oracle, ...] = ("base", "plus")
 
@@ -49,18 +63,23 @@ class StoreComparisonController(ComparisonController):
         return self._view(self._store.read())
 
     def select_experiment(self, side: Side, key: str) -> ComparisonViewModel:
-        """Select an experiment and its saved run on one side."""
+        """Select an experiment and its first saved run on one side."""
         snapshot = self._store.read()
-        if key not in snapshot.runs:
+        group = snapshot.experiments.get(key)
+        if group:
+            self._selection[side] = group[0].key
+        elif key in snapshot.runs:
+            self._selection[side] = key
+        else:
             raise CommandError(f"There is no saved experiment {key!r}.")
-        self._selection[side] = key
         return self._view(snapshot)
 
     def select_run(self, side: Side, key: str) -> ComparisonViewModel:
-        """Select the saved run of the experiment on this side."""
+        """Select one of the saved runs of the experiment on this side."""
         snapshot = self._store.read()
         run = self._selected_runs(snapshot)[side]
-        if run is None or run.key != key:
+        chosen = snapshot.runs.get(key)
+        if run is None or chosen is None or chosen.experiment_key != run.experiment_key:
             raise CommandError(f"The selected experiment has no run {key!r}.")
         self._selection[side] = key
         return self._view(snapshot)
@@ -79,7 +98,15 @@ class StoreComparisonController(ComparisonController):
 
     def _selected_runs(self, snapshot: StoreSnapshot) -> dict[Side, StoredRun | None]:
         """Resolve each side's selection, filling empty sides with available runs."""
-        left = snapshot.runs.get(self._selection.get("left", ECHO_RUN))
+        default_left = next(
+            (
+                run.key
+                for run in snapshot.runs.values()
+                if run.route in ("OpenRouter", "NVIDIA Build")
+            ),
+            ECHO_RUN,
+        )
+        left = snapshot.runs.get(self._selection.get("left", default_left))
         right = snapshot.runs.get(self._selection.get("right", SHARED_RUN))
         selected_keys = {run.key for run in (left, right) if run is not None}
         available = iter(
@@ -93,6 +120,7 @@ class StoreComparisonController(ComparisonController):
     def _view(self, snapshot: StoreSnapshot) -> ComparisonViewModel:
         """Build the page's view model from one snapshot and the current selections."""
         selected = self._selected_runs(snapshot)
+        experiments = snapshot.experiments
         left, right = selected["left"], selected["right"]
         notices = snapshot.notices.copy()
         left_verdicts = self._read_verdicts(left, notices)
@@ -106,13 +134,13 @@ class StoreComparisonController(ComparisonController):
                 left=_verdict_cells(left_verdicts, task_id),
                 right=_verdict_cells(right_verdicts, task_id),
                 shared=_has_answer(left, task_id) and _has_answer(right, task_id),
-                same_prompt=None,
+                same_prompt=_same_prompt(left, right, task_id),
             )
             for task_id in snapshot.task_ids
         ]
         comparable = any(task.shared for task in tasks)
         comparison_note = (
-            "Answers are paired by task ID. Original prompt equality is unknown."
+            "Answers are paired by task ID. The task list compares the saved messages."
             if comparable
             else "Choose two runs with answers to the same tasks."
         )
@@ -132,16 +160,16 @@ class StoreComparisonController(ComparisonController):
             ),
             experiments=[
                 ExperimentOption(
-                    key=run.key,
-                    name=_experiment_name(run),
-                    runs=1,
-                    answered=run.answered,
+                    key=key,
+                    name=_experiment_name(runs[0]),
+                    runs=len(runs),
+                    answered=max(run.answered for run in runs),
                     total=snapshot.total,
                 )
-                for run in snapshot.runs.values()
+                for key, runs in experiments.items()
             ],
-            left=_side_view("left", left, snapshot.total, left_scores),
-            right=_side_view("right", right, snapshot.total, right_scores),
+            left=_side_view("left", left, experiments, snapshot.total, left_scores),
+            right=_side_view("right", right, experiments, snapshot.total, right_scores),
             comparable=comparable,
             comparison_note=comparison_note,
             tasks=tasks,
@@ -172,6 +200,10 @@ class StoreComparisonController(ComparisonController):
 
 def _experiment_name(run: StoredRun) -> str:
     """Label an experiment using its source and recorded model name."""
+    if run.route == "echo" or run.key == ECHO_RUN:
+        return "Echo (reference solution)"
+    if run.experiment:
+        return run.experiment
     if run.route is not None:
         return f"{run.model_id} ({run.route})"
     if run.source == "generated":
@@ -180,7 +212,11 @@ def _experiment_name(run: StoredRun) -> str:
 
 
 def _side_view(
-    side: Side, run: StoredRun | None, total: int, scores: list[Score]
+    side: Side,
+    run: StoredRun | None,
+    experiments: dict[str, list[StoredRun]],
+    total: int,
+    scores: list[Score],
 ) -> SideView:
     """Build a side's run summary, including its answer count and provenance."""
     if run is None:
@@ -195,11 +231,28 @@ def _side_view(
             notices=[],
         )
 
+    group = experiments[run.experiment_key]
+    return SideView(
+        side=side,
+        experiment=run.experiment_key,
+        run=run.key,
+        runs=[_run_option(member, total) for member in group],
+        provenance=_provenance(run, group),
+        scores=scores,
+        truncated=sum(answer.status == "length" for answer in run.answers.values()),
+        notices=["Original requests are unrecorded in the EvalPlus archive."]
+        if run.source == "imported" and not any(a.request for a in run.answers.values())
+        else [],
+    )
+
+
+def _run_option(run: StoredRun, total: int) -> RunOption:
+    """Report one run's answer coverage in the picker."""
     answered = run.answered
     state: RunState = "empty"
     if answered:
         state = "complete" if answered == total else "partial"
-    option = RunOption(
+    return RunOption(
         key=run.key,
         label=run.key,
         state=state,
@@ -207,21 +260,9 @@ def _side_view(
         total=total,
         source=run.source,
     )
-    return SideView(
-        side=side,
-        experiment=run.key,
-        run=run.key,
-        runs=[option],
-        provenance=_provenance(run),
-        scores=scores,
-        truncated=sum(answer.status == "length" for answer in run.answers.values()),
-        notices=["Original requests are unrecorded in the EvalPlus archive."]
-        if run.source == "imported"
-        else [],
-    )
 
 
-def _provenance(run: StoredRun) -> Provenance:
+def _provenance(run: StoredRun, group: list[StoredRun]) -> Provenance:
     """Combine the run metadata with provider and model counts from its answers."""
     counts = Counter(
         (
@@ -231,26 +272,49 @@ def _provenance(run: StoredRun) -> Provenance:
         for answer in run.answers.values()
         if answer.reported_provider or answer.reported_model
     )
+    prompts = {
+        task_id: answer.prompt_sha256
+        for task_id, answer in run.answers.items()
+        if answer.has_answer and answer.prompt_sha256 is not None
+    }
+    answer_sets = {
+        hash_json(
+            {
+                task_id: (answer.status, answer.content, answer.reasoning)
+                for task_id, answer in member.answers.items()
+                if answer.has_answer
+            }
+        )
+        for member in group
+    }
+    provider_request_recorded = run.route not in (None, "echo") and any(
+        answer.request is not None for answer in run.answers.values()
+    )
     return Provenance(
-        declared_repo=None,
-        declared_revision=None,
+        declared_repo=run.declared.get("repo"),
+        declared_revision=run.declared.get("revision"),
         route=run.route or ("echo" if run.source == "generated" else "EvalPlus import"),
         model_id=run.model_id,
-        routing=None,
+        routing=None
+        if run.routing is None
+        else json.dumps(run.routing, ensure_ascii=False),
         reported=[
             ReportedCount(provider=provider, model=model, answers=count)
             for (provider, model), count in sorted(counts.items())
         ],
         mixed=len(counts) > 1,
         thinking=run.thinking,
-        sampling=[]
-        if run.temperature is None
-        else [SentField(name="temperature", value=run.temperature)],
-        not_sent=None,
-        runs=1,
-        distinct_answer_sets=1,
-        generation_identity="unrecorded",
-        prompt_set=None,
+        sampling=[
+            SentField(name=name, value=json.dumps(value, ensure_ascii=False))
+            for name, value in run.sampling.items()
+        ],
+        not_sent=[name for name in SAMPLING_FIELDS if name not in run.sampling]
+        if provider_request_recorded
+        else None,
+        runs=len(group),
+        distinct_answer_sets=len(answer_sets),
+        generation_identity=run.generation_identity or "unrecorded",
+        prompt_set=hash_json(prompts) if prompts else None,
         check=None,
     )
 
@@ -259,6 +323,27 @@ def _has_answer(run: StoredRun | None, task_id: str) -> bool:
     """Check whether the run has a final answer for the task."""
     answer = run.answers.get(task_id) if run is not None else None
     return answer is not None and answer.has_answer
+
+
+def _same_prompt(
+    left: StoredRun | None, right: StoredRun | None, task_id: str
+) -> bool | None:
+    """Compare exact stored messages when both runs have a final answer."""
+    if left is None or right is None:
+        return None
+    requests = [run.answers.get(task_id) for run in (left, right)]
+    if not all(answer and answer.has_answer and answer.request for answer in requests):
+        return None
+    messages = [
+        answer.request.get("messages")
+        for answer in requests
+        if answer and answer.request
+    ]
+    return (
+        messages[0] == messages[1]
+        if all(isinstance(value, list) for value in messages)
+        else None
+    )
 
 
 def _shared_scores(
@@ -360,21 +445,8 @@ def _task_side(
     if run is None or (answer := run.answers.get(task_id)) is None:
         return TaskSide(input=None, output=None, verdicts=verdicts)
 
-    if run.route is not None:
-        input_note = (
-            f"Generated via {run.route}. The request is recorded in the run store."
-        )
-    elif run.source == "generated":
-        input_note = "Echo used the benchmark prompt and reference solution locally."
-    else:
-        input_note = "Original request unrecorded in the EvalPlus archive."
     return TaskSide(
-        input=InputView(
-            messages=[],
-            sent=[],
-            prompt_tokens=None if answer.usage is None else answer.usage.prompt_tokens,
-            note=input_note,
-        ),
+        input=_input_view(run, answer),
         output=OutputView(
             status=answer.status,
             content=answer.content,
@@ -390,6 +462,40 @@ def _task_side(
             attempts=answer.attempts,
         ),
         verdicts=verdicts,
+    )
+
+
+def _input_view(run: StoredRun, answer: StoredAnswer) -> InputView:
+    """Show the recorded request fields in their original order."""
+    request = answer.request
+    prompt_tokens = None if answer.usage is None else answer.usage.prompt_tokens
+    if request is None:
+        note = (
+            "Echo used the benchmark prompt and reference solution locally."
+            if run.key == ECHO_RUN or run.route == "echo"
+            else "Original request unrecorded."
+        )
+        return InputView(messages=[], sent=[], prompt_tokens=prompt_tokens, note=note)
+    messages = request.get("messages")
+    return InputView(
+        messages=[
+            MessageView(role=message["role"], content=message["content"])
+            for message in messages
+            if isinstance(message, dict)
+            and isinstance(message.get("role"), str)
+            and isinstance(message.get("content"), str)
+        ]
+        if isinstance(messages, list)
+        else [],
+        sent=[
+            SentField(name=name, value=json.dumps(value, ensure_ascii=False))
+            for name, value in request.items()
+            if name != "messages"
+        ],
+        prompt_tokens=prompt_tokens,
+        note="Request reconstructed for the local echo route."
+        if run.route == "echo"
+        else "Request body as recorded at generation.",
     )
 
 

@@ -97,6 +97,21 @@ The command prints the run ID and the saved, reused, and failed counts. Check th
 uv run python -m token_viewer.humaneval.cli grade RUN_ID
 ```
 
+**Status and sharing.** Run `status` from `backend/` to see answer coverage and grading progress. The 20-task Nemotron run is partial across the 164-task benchmark and has complete grading for its 20 saved answers.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli status
+uv run python -m token_viewer.humaneval.cli export nemotron-openrouter-greedy--2a12f7b50599
+```
+
+By default, the export goes into `exports/<run-id>/` at the repository root. Use `--output` to choose another folder. After transferring the entire export, the receiving teammate runs this from their `backend/`.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli import ../exports/nemotron-openrouter-greedy--2a12f7b50599
+```
+
+The teammate can open the comparison page and select the imported run. The exported verdicts come with it, so the scores are available as soon as the other run has matching verdicts.
+
 **Debugging the comparison.** For one click, stop the back end, keep Vite running, and start **Full stack: back end + comparison page** under **Run and Debug**, as in section 3 of the README. First breakpoints: in the page, the handler for a click on a task, in `drawTasks` in `frontend/src/humaneval/main.ts`; in the back end, the route `select_task` in `humaneval/api.py`, then your controller's `select_task`.
 
 For one grading, add a configuration of your own to `backend/.vscode/launch.json`, like **Back end: uvicorn** but with your command's module and arguments, for example:
@@ -269,6 +284,8 @@ A line of `answers.jsonl`:
 An imported answer records only what its archive holds: `request` is `null`, `attempts` an empty list, `prompt_sha256` the prompt's hash only if you know which prompt the answer was given for, and in `final` the status, the content and `null` for everything else. `samples/humaneval_0_answer_imported.json` shows one.
 
 `verdict.json` holds `format` (`"eaas-humaneval-verdicts"`), `version` (`1`), `hash`, `short` and `fields`: the generation identity, the oracle, a SHA-256 of the oracle's test code (computed as you choose, so that it changes when the tests change), the versions of your extraction and your runner, the time limit, and the runner environment's Python and numpy versions. A line of `verdicts.jsonl` holds `task_id`, `code_sha256`, `code`, `status`, `cause`, `seconds` and `detail`.
+
+Our verdict identity fields use `generation_identity` for the generation hash, `oracle`, `tests_sha256`, `extractor_version`, `timeout_seconds`, and `runner` with `runner_sha256`, `python`, and `numpy`. Our exports include an optional `active` marker in each verdict manifest and an optional `answer_sha256` in each verdict row. These retain the active grades and let the importer check each verdict against its answer.
 
 A made-up example: the first lines of a `run.json`, and one line of `answers.jsonl`, wrapped here for reading. Every value is invented.
 

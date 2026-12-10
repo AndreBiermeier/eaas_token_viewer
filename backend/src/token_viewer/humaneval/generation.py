@@ -18,19 +18,9 @@ from token_viewer.humaneval.store import (
     write_lock,
 )
 from token_viewer.humaneval.verdicts import hash_json
+from token_viewer.humaneval.vocabulary import SAMPLING_FIELDS
 
 _COMPLETED = ("ok", "length", "empty")
-_SAMPLING_FIELDS = {
-    "temperature",
-    "top_p",
-    "top_k",
-    "min_p",
-    "presence_penalty",
-    "frequency_penalty",
-    "repetition_penalty",
-    "seed",
-    "max_tokens",
-}
 
 
 class OpenRouterExperiment(BaseModel):
@@ -70,7 +60,7 @@ def generate_openrouter(
         raise ValueError(
             "Use lowercase letters, digits, '-' and '_' in the experiment name."
         )
-    if unknown := settings.sampling.keys() - _SAMPLING_FIELDS:
+    if unknown := settings.sampling.keys() - SAMPLING_FIELDS:
         raise ValueError(f"Unknown sampling fields: {', '.join(sorted(unknown))}.")
 
     request_settings: dict[str, Any] = {
@@ -133,7 +123,7 @@ def generate_openrouter(
                 )
             for task_id in pending:
                 prompt = prompts[task_id]
-                request = {**request_settings, "messages": _messages(prompt)}
+                request = {**request_settings, "messages": humaneval_messages(prompt)}
                 attempts = answers.get(task_id, {}).get("attempts", [])
                 completion = openrouter.complete(request, api_key, len(attempts) + 1)
                 answers[task_id] = {
@@ -168,7 +158,7 @@ def generate_openrouter(
     )
 
 
-def _messages(prompt: str) -> list[dict[str, str]]:
+def humaneval_messages(prompt: str) -> list[dict[str, str]]:
     """Build the exact user message for the humaneval-chat-v1 template."""
     instruction = (
         "Complete the following Python function. "

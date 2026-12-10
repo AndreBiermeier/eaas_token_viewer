@@ -6,20 +6,26 @@ import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, Final
 
 from pydantic import BaseModel
 
 from token_viewer.humaneval.echo import ECHO_MODEL
-from token_viewer.humaneval.vocabulary import AnswerStatus, RunSource, Thinking
+from token_viewer.humaneval.vocabulary import (
+    SAMPLING_FIELDS,
+    AnswerStatus,
+    RunSource,
+    Thinking,
+)
 
 RUNS_DIRECTORY = Path("runs")
 PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
 ECHO_RUN = "echo"
 SHARED_RUN = "gpt-4_temp_0.0"
+EXCHANGE_FORMAT: Final = "eaas-humaneval-run"
 _HUMANEVAL_TASK_COUNT = 164
 
 
@@ -120,6 +126,8 @@ class StoredAnswer(BaseModel):
     reported_model: str | None = None
     reported_provider: str | None = None
     attempts: int = 0
+    request: dict[str, Any] | None = None
+    prompt_sha256: str | None = None
 
     @property
     def has_answer(self) -> bool:
@@ -135,9 +143,18 @@ class StoredRun:
     source: RunSource
     model_id: str
     answers: dict[str, StoredAnswer]
-    temperature: str | None = None
     route: str | None = None
+    experiment: str | None = None
     thinking: Thinking = "unavailable"
+    generation_identity: str | None = None
+    declared: dict[str, Any] = field(default_factory=dict)
+    sampling: dict[str, Any] = field(default_factory=dict)
+    routing: dict[str, Any] | None = None
+
+    @property
+    def experiment_key(self) -> str:
+        """Group recorded identities and keep legacy runs selectable by their key."""
+        return self.generation_identity[:12] if self.generation_identity else self.key
 
     @property
     def answered(self) -> int:
@@ -155,6 +172,14 @@ class StoreSnapshot:
     total: int
     notices: list[str]
 
+    @property
+    def experiments(self) -> dict[str, list[StoredRun]]:
+        """Collect the available runs under their experiment keys."""
+        groups: dict[str, list[StoredRun]] = {}
+        for run in self.runs.values():
+            groups.setdefault(run.experiment_key, []).append(run)
+        return groups
+
 
 class RunStore:
     """Discover saved runs and read their recorded results."""
@@ -162,13 +187,22 @@ class RunStore:
     def __init__(self, path: Path, dataset: Path) -> None:
         """Keep the input paths for subsequent reads."""
         self.path = path
-        self._dataset = dataset
+        self.dataset = dataset
 
     def read_run(self, key: str) -> StoredRun:
         """Load one run by its saved folder name."""
+        run, _, _ = self.read_run_data(key)
+        return run
+
+    def read_run_data(
+        self, key: str
+    ) -> tuple[StoredRun, dict[str, Any], dict[str, Any]]:
+        """Return one normalized run and the exact records it was built from."""
         for answer_path in self.path.glob("*/answers.json"):
             if answer_path.parent.name == key:
-                return _load_run(answer_path)
+                metadata = load_json_object(answer_path.with_name("run.json"))
+                records = load_answers(answer_path)
+                return _stored_run(key, metadata, records), metadata, records
         raise FileNotFoundError(f"no saved run {key!r} in {self.path}")
 
     def read(self) -> StoreSnapshot:
@@ -186,7 +220,7 @@ class RunStore:
                 runs[run.key] = run
 
         try:
-            tasks = load_tasks(self._dataset)
+            tasks = load_tasks(self.dataset)
         except (OSError, EOFError, ValueError, TypeError, KeyError):
             tasks = {}
             if runs:
@@ -199,14 +233,14 @@ class RunStore:
             if isinstance(prompt := task.get("prompt"), str)
         }
         stored_ids = {task_id for run in runs.values() for task_id in run.answers}
-        task_ids = [*tasks, *sorted(stored_ids - tasks.keys(), key=_task_order)]
+        task_ids = [*tasks, *sorted(stored_ids - tasks.keys(), key=task_order)]
         total = len(task_ids)
         if runs and not tasks:
             total = max(total, _HUMANEVAL_TASK_COUNT)
         return StoreSnapshot(runs, prompts, task_ids, total, notices)
 
 
-def _task_order(task_id: str) -> tuple[str, int, str]:
+def task_order(task_id: str) -> tuple[str, int, str]:
     """Return a sort key that orders task numbers numerically."""
     prefix, _, index = task_id.rpartition("/")
     return prefix, int(index) if index.isdecimal() else 0, index
@@ -214,12 +248,21 @@ def _task_order(task_id: str) -> tuple[str, int, str]:
 
 def _load_run(answer_path: Path) -> StoredRun:
     """Read a run's saved answers and metadata into a common format."""
-    key = answer_path.parent.name
-    records = load_answers(answer_path)
+    return _stored_run(
+        answer_path.parent.name,
+        load_json_object(answer_path.with_name("run.json")),
+        load_answers(answer_path),
+    )
+
+
+def _stored_run(
+    key: str, metadata: dict[str, Any], records: dict[str, Any]
+) -> StoredRun:
+    """Normalize native and exchanged formats without discarding provenance."""
+    if metadata.get("format") == EXCHANGE_FORMAT:
+        return _recorded_run(key, metadata, records, "imported")
     if key == ECHO_RUN:
-        metadata: dict[str, Any] = {"source": "generated"}
-    else:
-        metadata = load_json_object(answer_path.with_name("run.json"))
+        metadata = {"source": "generated"}
     source = metadata.get("source", "imported")
 
     match source:
@@ -233,22 +276,7 @@ def _load_run(answer_path: Path) -> StoredRun:
                 },
             )
         case "generated" if metadata.get("route") == "openrouter":
-            model_id = metadata.get("model")
-            sampling = metadata.get("sampling", {})
-            if not isinstance(model_id, str) or not isinstance(sampling, dict):
-                raise ValueError("Invalid OpenRouter model or sampling metadata.")
-            temperature_value = sampling.get("temperature")
-            return StoredRun(
-                key=key,
-                source="generated",
-                model_id=model_id,
-                temperature=None
-                if temperature_value is None
-                else str(temperature_value),
-                route="OpenRouter",
-                thinking="off",
-                answers=_load_answer_records(records),
-            )
+            return _recorded_run(key, metadata, records, "generated")
         case "imported":
             provenance = metadata.get("provenance", {})
             if not isinstance(provenance, dict):
@@ -262,18 +290,83 @@ def _load_run(answer_path: Path) -> StoredRun:
                 key=key,
                 source="imported",
                 model_id=model[1] if model else "unrecorded",
-                temperature=temperature[1] if temperature else None,
+                sampling={"temperature": float(temperature[1])} if temperature else {},
                 answers=_load_answer_records(records),
             )
         case _:
             raise ValueError(f"Unsupported run source {source!r} in {key!r}")
 
 
-def _load_answer_records(records: dict[str, Any]) -> dict[str, StoredAnswer]:
+def _recorded_run(
+    key: str, metadata: dict[str, Any], records: dict[str, Any], source: RunSource
+) -> StoredRun:
+    """Derive provenance from local metadata or the portable run description."""
+    identity = _object(metadata.get("generation_identity"))
+    fields = _object(identity.get("fields"))
+    saved_route = metadata.get("route") or fields.get("route")
+    route = saved_route if isinstance(saved_route, str) else ""
+    answers = _load_answer_records(records, allow_echo=route == "echo")
+    first_request = next(
+        (answer.request for answer in answers.values() if answer.request), {}
+    )
+    request = _object(fields.get("request_settings")) or first_request
+    route_label = {"openrouter": "OpenRouter", "nvidia_build": "NVIDIA Build"}.get(
+        route, route or None
+    )
+    reasoning = _object(request.get("reasoning"))
+    template = _object(request.get("chat_template_kwargs"))
+    enabled = reasoning.get("enabled", template.get("enable_thinking"))
+    saved_thinking = metadata.get("thinking", fields.get("thinking"))
+    if saved_thinking not in ("on", "off", "unavailable"):
+        saved_thinking = (
+            "on" if enabled is True else "off" if enabled is False else "unavailable"
+        )
+    thinking: Thinking = (
+        "on"
+        if saved_thinking == "on"
+        else "off"
+        if saved_thinking == "off"
+        else "unavailable"
+    )
+    sampling = _object(metadata.get("sampling") or fields.get("sampling") or request)
+    provenance = _object(metadata.get("provenance"))
+    return StoredRun(
+        key=key,
+        source=source,
+        model_id=metadata.get("model")
+        or request.get("model")
+        or fields.get("model")
+        or "unrecorded",
+        route=route_label,
+        experiment=metadata.get("experiment") or fields.get("experiment"),
+        thinking=thinking,
+        generation_identity=identity.get("hash"),
+        declared=_object(metadata.get("declared") or provenance.get("declared")),
+        sampling={name: sampling[name] for name in SAMPLING_FIELDS if name in sampling},
+        routing=_object(request.get("provider")) or None,
+        answers=answers,
+    )
+
+
+def _object(value: object) -> dict[str, Any]:
+    """Use only object-shaped fields from saved metadata."""
+    return value if isinstance(value, dict) else {}
+
+
+def _load_answer_records(
+    records: dict[str, Any], *, allow_echo: bool = False
+) -> dict[str, StoredAnswer]:
     """Read the recorded final answer and attempt count for each task."""
     return {
-        task_id: StoredAnswer.model_validate(
-            {**record["final"], "attempts": len(record["attempts"])}
+        task_id: _echo_answer(record)
+        if allow_echo and "final" not in record
+        else StoredAnswer.model_validate(
+            {
+                **record["final"],
+                "attempts": len(record["attempts"]),
+                "request": record.get("request"),
+                "prompt_sha256": record.get("prompt_sha256"),
+            }
         )
         for task_id, record in records.items()
     }

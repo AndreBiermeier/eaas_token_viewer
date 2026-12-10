@@ -47,6 +47,19 @@ Changing the Nemotron settings changes the run ID. Use the ID printed by `genera
 uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
 ```
 
+### Check status and share a run
+
+```powershell
+uv run python -m token_viewer.humaneval.cli status
+uv run python -m token_viewer.humaneval.cli export nemotron-openrouter-greedy--2a12f7b50599
+```
+
+The export is under the repository's `exports/` folder. The receiving teammate puts the folder in their own `exports/` and runs this from `backend/`.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli import ../exports/nemotron-openrouter-greedy--2a12f7b50599
+```
+
 ## Milestone 1
 
 - **Inputs and echo.** We checked the size and SHA-256 of the three HumanEval+ files and the GPT-4 archive against the pinned values. `generate echo` reads the task ID, prompt, and reference solution from the compressed JSONL dataset. It combines the prompt and solution into a chat-shaped answer locally. [Source manifest](backend/sources.toml)
@@ -98,3 +111,9 @@ uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
 - **Generation identity.** The hash covers the dataset bytes, prompt template version, OpenRouter route and endpoint, the declared checkpoint, and the request settings. We use the declared Hugging Face commit as the checkpoint identifier because it identifies the published revision. Measured provider and model names come separately from the response. A change to the settings gets a new run directory. Adding task IDs extends the same run. [Generation code](backend/src/token_viewer/humaneval/generation.py)
 - **Resume and failures.** The run saves each attempt and final status in its `answers.json`. A later call requests failed and missing tasks. It reuses normal, empty, and length-limited answers. The client sends at most one request per task per invocation. It stops on rate limits, configuration errors, or a retry deadline and records the applicable deadline for a later invocation. Other failures, such as a timeout or a 5xx without a retry hint, allow it to continue to the next task. [OpenRouter tests](backend/tests/test_humaneval_openrouter.py)
 - **Live check.** Run `nemotron-openrouter-greedy--2a12f7b50599` saved answers for `HumanEval/0` through `HumanEval/19`. All 20 responses reported the Nvidia provider and zero reasoning tokens, with no reasoning text. The repeated generation requested zero new answers. The run passed all 20 tasks with each oracle. [Commands](HUMANEVAL.md#2-run-it)
+
+## Milestone 4
+
+- **Comparison and provenance.** The controller defaults to Nemotron and the shared GPT-4 run when available. Their base comparison is 20/20 for both models. On plus, Nemotron passes 20/20 and GPT-4 passes 19/20. The controller reads the saved request and verdicts, groups runs by generation identity, and counts distinct sets by task ID, answer status, content, and reasoning. Declared checkpoint fields come from the run metadata. Reported providers and models come from the answer records. [Comparison controller](backend/src/token_viewer/humaneval/store_controller.py)
+- **Status.** The CLI reports answer coverage against the dataset and grading progress for each oracle against the saved answers. The Nemotron run is partial at 20/164 answers and has complete grading for both suites at 20/20. The status shows deliberately excluded tasks separately. [Commands](#check-status-and-share-a-run)
+- **Sharing.** The export translates the local answer file and verdict ledger into the course's JSON Lines format. Each grading version has its own folder, and the active marker preserves which one the page displays. The exporter checks for configured keys, authorization headers and local paths. The importer validates manifests and hashes before publishing a complete folder. A repeated import of an identical exchange is reusable, and a conflicting run ID raises an error. [Exchange format](HUMANEVAL.md#7-the-exchange-format-version-1)

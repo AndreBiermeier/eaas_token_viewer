@@ -11,6 +11,7 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
+from token_viewer.humaneval.exchange import export_run, import_run
 from token_viewer.humaneval.extract import EXTRACTOR_VERSION
 from token_viewer.humaneval.generation import (
     GenerationSummary,
@@ -29,7 +30,9 @@ from token_viewer.humaneval.runner import (
 )
 from token_viewer.humaneval.store import (
     ECHO_RUN,
+    SHARED_RUN,
     RunStore,
+    StoredRun,
     load_json_object,
 )
 from token_viewer.humaneval.store import (
@@ -270,6 +273,68 @@ def _grade_run(
     print(f"{graded} new verdicts, {reused} reused.")
 
 
+def _show_status(key: str | None) -> None:
+    """Report answer and verdict coverage from the registry and saved runs."""
+    snapshot = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read()
+    if key is not None:
+        runs = [
+            run
+            for run in snapshot.runs.values()
+            if key in (run.key, run.experiment, run.experiment_key)
+        ]
+        if not runs:
+            print(f"{key}: missing (no saved run)")
+    else:
+        runs = list(snapshot.runs.values())
+        with PATH_TO_REGISTRY.open("rb") as file:
+            expected = {*tomllib.load(file), SHARED_RUN}
+        present = {run.experiment or run.key for run in runs}
+        for missing in sorted(expected - present):
+            print(f"{missing}: missing (no saved run)")
+    for run in runs:
+        _show_run_status(run, snapshot.total)
+    for notice in snapshot.notices:
+        print(notice)
+
+
+def _show_run_status(run: StoredRun, total: int) -> None:
+    """Print generation progress and grading progress for each saved suite."""
+    answer_status = (
+        "complete"
+        if total and run.answered == total
+        else "partial"
+        if run.answers
+        else "missing"
+    )
+    errors = sum(answer.status == "error" for answer in run.answers.values())
+    print(
+        f"{run.key}: {answer_status} ({run.answered}/{total} answered, {errors} errors)"
+    )
+    grades = VerdictStore(RUNS_DIRECTORY / run.key).read().for_run(run)
+    oracles: tuple[Oracle, ...] = ("base", "plus")
+    for oracle in oracles:
+        batch = grades.get(oracle)
+        if batch is None:
+            print(f"  {oracle}: missing")
+            continue
+        assessed = [
+            verdict
+            for task_id, verdict in batch.results.items()
+            if run.answers[task_id].has_answer
+        ]
+        graded = sum(verdict.graded for verdict in assessed)
+        excluded = sum(verdict.status == "excluded" for verdict in assessed)
+        expected = run.answered - excluded
+        status = (
+            "complete"
+            if graded == expected and run.answered
+            else "partial"
+            if assessed
+            else "missing"
+        )
+        print(f"  {oracle}: {status} ({graded}/{expected} graded, {excluded} excluded)")
+
+
 def main() -> None:
     """Parse command-line arguments and dispatch the requested operation."""
     parser = argparse.ArgumentParser(description="Manage HumanEval+ runs.")
@@ -279,9 +344,24 @@ def main() -> None:
     generate_parser.add_argument(
         "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all tasks)"
     )
-    import_parser = commands.add_parser("import", help="Import an EvalPlus archive.")
+    import_parser = commands.add_parser(
+        "import", help="Import an archive or exchange folder."
+    )
     import_parser.add_argument(
-        "archive", type=Path, help="Path to the EvalPlus ZIP file"
+        "archive", type=Path, help="Path to a run folder or EvalPlus ZIP file"
+    )
+    export_parser = commands.add_parser(
+        "export", help="Export a saved run to a folder."
+    )
+    export_parser.add_argument("run", metavar="RUN_ID", help="Saved run folder name")
+    export_parser.add_argument(
+        "--output", type=Path, help="Destination folder (default: ../exports/RUN_ID)"
+    )
+    status_parser = commands.add_parser(
+        "status", help="Show answer and verdict coverage."
+    )
+    status_parser.add_argument(
+        "run", nargs="?", help="Run ID or experiment key (default: all)"
     )
     grade_parser = commands.add_parser("grade", help="Grade saved answers.")
     grade_parser.add_argument("run", metavar="RUN_ID", help="Saved run folder name")
@@ -308,9 +388,33 @@ def main() -> None:
                 generate_parser.error(str(error))
         case "import":
             try:
-                import_evalplus_run(args.archive)
-            except (BadZipFile, OSError, ValueError) as error:
+                if args.archive.is_dir():
+                    run_id, imported = import_run(
+                        args.archive, RunStore(RUNS_DIRECTORY, PATH_TO_TASKS)
+                    )
+                    print(
+                        f"Imported {run_id}."
+                        if imported
+                        else f"{run_id} is already imported."
+                    )
+                else:
+                    import_evalplus_run(args.archive)
+            except (BadZipFile, OSError, ValueError, TypeError, KeyError) as error:
                 import_parser.error(str(error))
+        case "export":
+            destination = args.output or Path("../exports") / args.run
+            try:
+                export_run(
+                    RunStore(RUNS_DIRECTORY, PATH_TO_TASKS), args.run, destination
+                )
+            except (OSError, EOFError, ValueError, TypeError, KeyError) as error:
+                export_parser.error(str(error))
+            print(f"Exported {args.run} to {destination}.")
+        case "status":
+            try:
+                _show_status(args.run)
+            except (OSError, ValueError) as error:
+                status_parser.error(str(error))
         case "grade":
             try:
                 _grade_run(
