@@ -124,6 +124,13 @@ class RunStore:
         self.path = path
         self._dataset = dataset
 
+    def read_run(self, key: str) -> StoredRun:
+        """Load one run by its saved folder name."""
+        for answer_path in self.path.glob("*/answers.json"):
+            if answer_path.parent.name == key:
+                return _load_run(answer_path)
+        raise FileNotFoundError(f"no saved run {key!r} in {self.path}")
+
     def read(self) -> StoreSnapshot:
         """Read current files, retaining usable runs if another is unreadable."""
         runs: dict[str, StoredRun] = {}

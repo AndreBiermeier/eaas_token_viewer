@@ -58,3 +58,40 @@ def test_generate_echo_resumes_after_interruption(
     assert set(after_restart) == set(task_ids)
     assert after_restart[task_ids[0]] == before_restart[task_ids[0]]
     assert capsys.readouterr().out == "1 saved, 1 reused.\n"
+
+
+def test_grade_matches_only_the_selected_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Use the benchmark entry point for the selected saved answer."""
+    dataset = tmp_path / "tasks.jsonl.gz"
+    with gzip.open(dataset, "wt", encoding="utf-8") as file:
+        for task_id, entry_point in [
+            ("HumanEval/0", "first"),
+            ("HumanEval/1", "second"),
+        ]:
+            file.write(
+                json.dumps({"task_id": task_id, "entry_point": entry_point}) + "\n"
+            )
+
+    runs = tmp_path / "runs"
+    answers_path = runs / "echo" / "answers.json"
+    cli.save_answers(
+        {
+            "HumanEval/0": echo_completion("def first():\n", "    return 0\n"),
+            "HumanEval/1": echo_completion("def second():\n", "    return 1\n"),
+        },
+        answers_path,
+    )
+    before = answers_path.read_bytes()
+    monkeypatch.setattr(cli, "RUNS_DIRECTORY", runs)
+    monkeypatch.setattr(cli, "PATH_TO_TASKS", dataset)
+    monkeypatch.setattr(sys, "argv", ["humaneval", "grade", "echo", "HumanEval/1"])
+
+    cli.main()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Prepared grading inputs for 'echo' (1 selected).",
+        "HumanEval/1 -> second (answer status ok)",
+    ]
+    assert answers_path.read_bytes() == before

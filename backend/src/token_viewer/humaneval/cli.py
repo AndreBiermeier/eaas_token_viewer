@@ -9,8 +9,10 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
+from token_viewer.humaneval.grade import prepare_grade_inputs
 from token_viewer.humaneval.store import (
     ECHO_RUN,
+    RunStore,
     load_json_object,
 )
 from token_viewer.humaneval.store import (
@@ -152,6 +154,17 @@ def _generate_answers(
     return saved, len(task_ids) - saved
 
 
+def _grade_run(run_key: str, task_ids: list[str]) -> None:
+    """Prepare grading inputs and print the matched tasks."""
+    run = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read_run(run_key)
+    inputs = prepare_grade_inputs(run, load_tasks(PATH_TO_TASKS), task_ids)
+    print(f"Prepared grading inputs for {run.key!r} ({len(inputs)} selected).")
+    for item in inputs:
+        print(
+            f"{item.task_id} -> {item.entry_point} (answer status {item.answer.status})"
+        )
+
+
 def main() -> None:
     """Parse command-line arguments and dispatch the requested operation."""
     parser = argparse.ArgumentParser(description="Manage HumanEval+ runs.")
@@ -164,6 +177,13 @@ def main() -> None:
     import_parser = commands.add_parser("import", help="Import an EvalPlus archive.")
     import_parser.add_argument(
         "archive", type=Path, help="Path to the EvalPlus ZIP file"
+    )
+    grade_parser = commands.add_parser(
+        "grade", help="Prepare saved answers for grading."
+    )
+    grade_parser.add_argument("run", metavar="RUN_ID", help="Saved run folder name")
+    grade_parser.add_argument(
+        "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all saved)"
     )
     args = parser.parse_args()
 
@@ -179,6 +199,18 @@ def main() -> None:
                 import_evalplus_run(args.archive)
             except (BadZipFile, OSError, ValueError) as error:
                 import_parser.error(str(error))
+        case "grade":
+            try:
+                _grade_run(args.run, args.task_ids)
+            except (
+                OSError,
+                EOFError,
+                ValueError,
+                KeyError,
+                TypeError,
+                IndexError,
+            ) as error:
+                grade_parser.error(str(error))
         case _:
             parser.error(f"unsupported command {args.command!r}")
 
