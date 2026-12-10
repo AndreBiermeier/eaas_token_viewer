@@ -22,6 +22,8 @@ The page opens with Nemotron and GPT-4 when both are available. Across their sha
 
 A deliberate repeat through OpenRouter sent the same requests for the first 20 tasks. The texts differed on 5 tasks, and both runs passed 20/20 on each suite. The page shows 2 runs and 2 distinct answer sets for one generation identity. Each side's pass@1 uses one answer per task from its selected run. [Repeat commands](DECISIONS.md#repeat-the-nemotron-experiment)
 
+A one-task probe changed only `max_tokens`, from 2048 to 16. The normal answer passed both suites. The 16-token answer was cut off and failed both, moving pass@1 on the shared task from 1/1 to 0/1. [Output-limit probe](DECISIONS.md#try-a-smaller-output-limit)
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.

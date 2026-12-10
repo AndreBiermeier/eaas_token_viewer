@@ -99,6 +99,8 @@ uv run python -m token_viewer.humaneval.cli grade RUN_ID
 
 **Deliberate repeat.** Add `--repeat repeat-1` to the Nemotron generate command to request a fresh answer set with the same generation settings. The label is appended to the run ID after the generation hash. A later call with the same label resumes that repeat. [Repeat commands](DECISIONS.md#repeat-the-nemotron-experiment)
 
+**Change the output limit.** Add `--max-tokens 16` to try a smaller limit. The override applies to that command and produces a separate experiment identity for the changed settings. [One-task probe](DECISIONS.md#try-a-smaller-output-limit)
+
 **Status and sharing.** Run `status` from `backend/` to see answer coverage and grading progress. The 20-task Nemotron run is partial across the 164-task benchmark and has complete grading for its 20 saved answers.
 
 ```powershell

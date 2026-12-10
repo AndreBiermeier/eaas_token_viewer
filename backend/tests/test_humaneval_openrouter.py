@@ -140,15 +140,17 @@ def test_generation_retries_only_failed_tasks_and_keeps_cutoff_answers(
     assert answers_file.read_bytes() == before
 
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_KEY)
-    registry.write_text(
-        registry.read_text(encoding="utf-8").replace("2048", "1024"), encoding="utf-8"
-    )
-    monkeypatch.setattr(sys, "argv", [*sys.argv, "HumanEval/0"])
+    registry_before = registry.read_bytes()
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "HumanEval/0", "--max-tokens", "16"])
     with patch.object(requests, "post", return_value=_answer(SOLUTION)) as post:
         cli.main()
     post.assert_called_once()
-    assert post.call_args.kwargs["json"]["max_tokens"] == 1024
-    assert len(list(runs.iterdir())) == 2
+    assert post.call_args.kwargs["json"]["max_tokens"] == 16
+    (limited,) = set(runs.iterdir()) - {run_directory}
+    limited_run = RunStore(runs, dataset).read_run(limited.name)
+    assert limited_run.sampling["max_tokens"] == 16
+    assert limited_run.generation_identity != run.generation_identity
+    assert registry.read_bytes() == registry_before
     assert answers_file.read_bytes() == before
 
 

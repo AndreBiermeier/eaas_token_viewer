@@ -98,14 +98,16 @@ class StoreComparisonController(ComparisonController):
 
     def _selected_runs(self, snapshot: StoreSnapshot) -> dict[Side, StoredRun | None]:
         """Resolve each side's selection, filling empty sides with available runs."""
-        default_left = next(
+        most_answered = max(
             (
-                run.key
+                run
                 for run in snapshot.runs.values()
                 if run.route in ("OpenRouter", "NVIDIA Build")
             ),
-            ECHO_RUN,
+            key=lambda run: run.answered,
+            default=None,
         )
+        default_left = most_answered.key if most_answered is not None else ECHO_RUN
         left = snapshot.runs.get(self._selection.get("left", default_left))
         right = snapshot.runs.get(self._selection.get("right", SHARED_RUN))
         selected_keys = {run.key for run in (left, right) if run is not None}
@@ -203,6 +205,9 @@ def _experiment_name(run: StoredRun) -> str:
     if run.route == "echo" or run.key == ECHO_RUN:
         return "Echo (reference solution)"
     if run.experiment:
+        max_tokens = run.sampling.get("max_tokens")
+        if max_tokens is not None:
+            return f"{run.experiment} (max_tokens={max_tokens})"
         return run.experiment
     if run.route is not None:
         return f"{run.model_id} ({run.route})"

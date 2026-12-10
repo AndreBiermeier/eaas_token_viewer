@@ -59,6 +59,17 @@ uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--2a
 
 In the comparison page, select the Nemotron experiment on both sides and choose a different run on each side.
 
+### Try a smaller output limit
+
+From `backend/`, run one task with a 16-token output limit and grade the new run.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli generate nemotron-openrouter-greedy HumanEval/0 --max-tokens 16
+uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--c92a52ba8baf
+```
+
+The override changes the generation identity for this experiment. Use the run ID printed by `generate` if you choose a different limit. The experiment picker shows the `max_tokens` value for each configuration.
+
 ### Check status and share a run
 
 ```powershell
@@ -134,3 +145,4 @@ uv run python -m token_viewer.humaneval.cli import ../exports/nemotron-openroute
 
 - **Deliberate repeat.** The sampling settings come from `registry.toml`. For `nemotron-openrouter-greedy`, they are `temperature = 0.0`, `top_p = 1.0`, and `max_tokens = 2048`. They contribute to the generation hash whose first 12 characters appear in the run ID. The repeat label is appended after that hash, so both runs share the same experiment identity. [Registry](backend/registry.toml) · [Repeat commands](#repeat-the-nemotron-experiment)
 - **Result.** `repeat-1` sent the same 20 requests again. Five answer texts changed, and all 20 responses came back without reasoning. Both runs passed 20/20 base and 20/20 plus. The page groups them as 2 runs and 2 distinct answer sets. Pass@1 on each side uses the selected run's one answer per task.
+- **Output limit.** On `HumanEval/0`, the 2048-token configuration produced a complete answer in 186 completion tokens and passed both suites. At 16 tokens, the response stopped mid-function with `finish_reason=length`. Both verdicts were `cut_off`, so pass@1 on this one shared task was 1/1 for the original configuration and 0/1 for the 16-token configuration. [Probe commands](#try-a-smaller-output-limit)

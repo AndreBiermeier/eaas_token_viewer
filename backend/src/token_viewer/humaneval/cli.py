@@ -144,13 +144,19 @@ class _GenerateError(ValueError):
 
 
 def _generate_answers(
-    experiment_key: str, requested_task_ids: list[str], *, repeat: str | None = None
+    experiment_key: str,
+    requested_task_ids: list[str],
+    *,
+    repeat: str | None = None,
+    max_tokens: int | None = None,
 ) -> tuple[int, int] | GenerationSummary:
     """Generate missing answers for the selected experiment and tasks.
 
     Raises:
         _GenerateError: If the experiment, its route, or a requested task is unknown.
     """
+    if max_tokens is not None and max_tokens <= 0:
+        raise _GenerateError("--max-tokens must be a positive integer.")
     with PATH_TO_REGISTRY.open("rb") as registry_file:
         registry = tomllib.load(registry_file)
     experiment = registry.get(experiment_key)
@@ -165,15 +171,18 @@ def _generate_answers(
 
     match experiment.get("route"):
         case "echo":
-            if repeat is not None:
+            if repeat is not None or max_tokens is not None:
                 raise _GenerateError(
-                    "--repeat is available for OpenRouter experiments."
+                    "--repeat and --max-tokens apply to OpenRouter experiments."
                 )
             return _generate_echo(tasks, task_ids)
         case "openrouter":
+            settings = OpenRouterExperiment.model_validate(experiment)
+            if max_tokens is not None:
+                settings.sampling["max_tokens"] = max_tokens
             return generate_openrouter(
                 experiment_key,
-                OpenRouterExperiment.model_validate(experiment),
+                settings,
                 {task_id: tasks[task_id]["prompt"] for task_id in task_ids},
                 PATH_TO_TASKS,
                 RUNS_DIRECTORY,
@@ -352,6 +361,12 @@ def main() -> None:
     generate_parser.add_argument(
         "--repeat", metavar="LABEL", help="Start or resume a separate OpenRouter run."
     )
+    generate_parser.add_argument(
+        "--max-tokens",
+        type=int,
+        metavar="N",
+        help="Override the registry's output token limit for OpenRouter.",
+    )
     import_parser = commands.add_parser(
         "import", help="Import an archive or exchange folder."
     )
@@ -393,7 +408,10 @@ def main() -> None:
             try:
                 _print_generation(
                     _generate_answers(
-                        args.experiment, args.task_ids, repeat=args.repeat
+                        args.experiment,
+                        args.task_ids,
+                        repeat=args.repeat,
+                        max_tokens=args.max_tokens,
                     )
                 )
             except (OSError, EOFError, ValueError) as error:
