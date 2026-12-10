@@ -1,27 +1,46 @@
-"""Match stored answers to benchmark tasks for grading."""
+"""Prepare answer code and benchmark tests for grading."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeAlias
 
+from token_viewer.humaneval.extract import extract_code
 from token_viewer.humaneval.store import StoredAnswer, StoredRun
+from token_viewer.humaneval.vocabulary import Oracle
+
+TaskRecords: TypeAlias = dict[str, dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class OracleInput:
+    """One selected suite's test code or its reason for excluding the task."""
+
+    oracle: Oracle
+    test_code: str | None
+    exclusion: str | None = None
 
 
 @dataclass(frozen=True)
 class GradeInput:
-    """A stored answer and the benchmark function it needs to implement."""
+    """An answer, its extracted code, and the selected suites for its task."""
 
     task_id: str
     entry_point: str
     answer: StoredAnswer
+    code: str | None
+    tests: list[OracleInput]
 
 
 def prepare_grade_inputs(
-    run: StoredRun, tasks: dict[str, dict[str, Any]], requested_task_ids: list[str]
+    run: StoredRun,
+    tasks: TaskRecords,
+    requested_task_ids: list[str],
+    *,
+    suites: dict[Oracle, TaskRecords],
 ) -> list[GradeInput]:
-    """Join selected saved answers to tasks, defaulting to all answers in the run.
+    """Match saved answers to tasks and prepare code and tests for each answer.
 
     Raises:
-        ValueError: If a selected task, answer, or entry point is missing.
+        ValueError: If a selected task, answer, entry point, or test is missing.
     """
     task_ids = list(dict.fromkeys(requested_task_ids)) or list(run.answers)
     inputs: list[GradeInput] = []
@@ -35,7 +54,38 @@ def prepare_grade_inputs(
         entry_point = task.get("entry_point")
         if not isinstance(entry_point, str) or not entry_point:
             raise ValueError(f"task {task_id!r} has no entry point")
+        code = (
+            extract_code(answer.content, entry_point=entry_point)
+            if answer.has_answer
+            else None
+        )
         inputs.append(
-            GradeInput(task_id=task_id, entry_point=entry_point, answer=answer)
+            GradeInput(
+                task_id=task_id,
+                entry_point=entry_point,
+                answer=answer,
+                code=code,
+                tests=_select_tests(task_id, suites),
+            )
         )
     return inputs
+
+
+def _select_tests(task_id: str, suites: dict[Oracle, TaskRecords]) -> list[OracleInput]:
+    """Select executable tests and record the exercise's plus exclusion."""
+    tests: list[OracleInput] = []
+    for oracle, suite in suites.items():
+        if oracle == "plus" and task_id == "HumanEval/32":
+            tests.append(
+                OracleInput(
+                    oracle=oracle,
+                    test_code=None,
+                    exclusion="Some plus inputs have a zero leading coefficient.",
+                )
+            )
+            continue
+        test_code = suite.get(task_id, {}).get("test")
+        if not isinstance(test_code, str) or not test_code.strip():
+            raise ValueError(f"task {task_id!r} has no {oracle} test code")
+        tests.append(OracleInput(oracle=oracle, test_code=test_code))
+    return tests

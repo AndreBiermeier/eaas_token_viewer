@@ -71,7 +71,14 @@ def test_grade_matches_only_the_selected_task(
             ("HumanEval/1", "second"),
         ]:
             file.write(
-                json.dumps({"task_id": task_id, "entry_point": entry_point}) + "\n"
+                json.dumps(
+                    {
+                        "task_id": task_id,
+                        "entry_point": entry_point,
+                        "test": "def check(candidate):\n    assert candidate() == 1\n",
+                    }
+                )
+                + "\n"
             )
 
     runs = tmp_path / "runs"
@@ -86,12 +93,17 @@ def test_grade_matches_only_the_selected_task(
     before = answers_path.read_bytes()
     monkeypatch.setattr(cli, "RUNS_DIRECTORY", runs)
     monkeypatch.setattr(cli, "PATH_TO_TASKS", dataset)
-    monkeypatch.setattr(sys, "argv", ["humaneval", "grade", "echo", "HumanEval/1"])
+    monkeypatch.setattr(cli, "PATH_TO_PLUS_TASKS", tmp_path / "missing-plus.jsonl.gz")
+    monkeypatch.setattr(
+        sys, "argv", ["humaneval", "grade", "echo", "HumanEval/1", "--oracle", "base"]
+    )
 
     cli.main()
 
     assert capsys.readouterr().out.splitlines() == [
         "Prepared grading inputs for 'echo' (1 selected).",
         "HumanEval/1 -> second (answer status ok)",
+        "  code extracted (extractor 2)",
+        "  base tests selected",
     ]
     assert answers_path.read_bytes() == before

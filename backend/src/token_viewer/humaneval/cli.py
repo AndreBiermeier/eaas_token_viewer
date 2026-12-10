@@ -9,7 +9,8 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
-from token_viewer.humaneval.grade import prepare_grade_inputs
+from token_viewer.humaneval.extract import EXTRACTOR_VERSION
+from token_viewer.humaneval.grade import TaskRecords, prepare_grade_inputs
 from token_viewer.humaneval.store import (
     ECHO_RUN,
     RunStore,
@@ -30,9 +31,11 @@ from token_viewer.humaneval.store import (
 from token_viewer.humaneval.store import (
     save_answers as save_answers,
 )
+from token_viewer.humaneval.vocabulary import Oracle
 
 PATH_TO_ANSWERS = RUNS_DIRECTORY / ECHO_RUN / "answers.json"
 PATH_TO_REGISTRY = Path("registry.toml")
+PATH_TO_PLUS_TASKS = Path("downloads/HumanEvalPlus-OriginFmt.jsonl.gz")
 
 
 def load_evalplus_archive(path: Path) -> tuple[str, str, dict[str, Any]]:
@@ -154,15 +157,29 @@ def _generate_answers(
     return saved, len(task_ids) - saved
 
 
-def _grade_run(run_key: str, task_ids: list[str]) -> None:
-    """Prepare grading inputs and print the matched tasks."""
+def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> None:
+    """Prepare grading inputs and print the selected code and test status."""
     run = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read_run(run_key)
-    inputs = prepare_grade_inputs(run, load_tasks(PATH_TO_TASKS), task_ids)
+    tasks = load_tasks(PATH_TO_TASKS)
+    suites: dict[Oracle, TaskRecords] = {}
+    if oracle != "plus":
+        suites["base"] = tasks
+    if oracle != "base":
+        suites["plus"] = load_tasks(PATH_TO_PLUS_TASKS)
+
+    inputs = prepare_grade_inputs(run, tasks, task_ids, suites=suites)
     print(f"Prepared grading inputs for {run.key!r} ({len(inputs)} selected).")
     for item in inputs:
         print(
             f"{item.task_id} -> {item.entry_point} (answer status {item.answer.status})"
         )
+        code_status = "extracted" if item.code is not None else "unavailable"
+        print(f"  code {code_status} (extractor {EXTRACTOR_VERSION})")
+        for test in item.tests:
+            if test.exclusion is not None:
+                print(f"  {test.oracle} excluded: {test.exclusion}")
+            else:
+                print(f"  {test.oracle} tests selected")
 
 
 def main() -> None:
@@ -185,6 +202,9 @@ def main() -> None:
     grade_parser.add_argument(
         "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all saved)"
     )
+    grade_parser.add_argument(
+        "--oracle", choices=("base", "plus"), help="Test suite (default: both)"
+    )
     args = parser.parse_args()
 
     match args.command:
@@ -201,7 +221,7 @@ def main() -> None:
                 import_parser.error(str(error))
         case "grade":
             try:
-                _grade_run(args.run, args.task_ids)
+                _grade_run(args.run, args.task_ids, oracle=args.oracle)
             except (
                 OSError,
                 EOFError,
