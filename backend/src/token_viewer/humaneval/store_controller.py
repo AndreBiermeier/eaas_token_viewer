@@ -11,6 +11,7 @@ from token_viewer.humaneval.store import (
     StoredRun,
     StoreSnapshot,
 )
+from token_viewer.humaneval.verdicts import SavedVerdict, VerdictBatch, VerdictStore
 from token_viewer.humaneval.view_models import (
     ComparisonViewModel,
     ExperimentOption,
@@ -19,6 +20,7 @@ from token_viewer.humaneval.view_models import (
     Provenance,
     ReportedCount,
     RunOption,
+    Score,
     SentField,
     SideView,
     StoreView,
@@ -28,7 +30,7 @@ from token_viewer.humaneval.view_models import (
     VerdictCell,
     VerdictView,
 )
-from token_viewer.humaneval.vocabulary import Oracle, RunState, Side
+from token_viewer.humaneval.vocabulary import OWNER, Oracle, RunState, Side
 
 _ORACLES: tuple[Oracle, ...] = ("base", "plus")
 
@@ -92,11 +94,17 @@ class StoreComparisonController(ComparisonController):
         """Build the page's view model from one snapshot and the current selections."""
         selected = self._selected_runs(snapshot)
         left, right = selected["left"], selected["right"]
+        notices = snapshot.notices.copy()
+        left_verdicts = self._read_verdicts(left, notices)
+        right_verdicts = self._read_verdicts(right, notices)
+        left_scores, right_scores = _shared_scores(
+            left_verdicts, right_verdicts, notices
+        )
         tasks = [
             TaskRow(
                 task_id=task_id,
-                left=_ungraded_cells(),
-                right=_ungraded_cells(),
+                left=_verdict_cells(left_verdicts, task_id),
+                right=_verdict_cells(right_verdicts, task_id),
                 shared=_has_answer(left, task_id) and _has_answer(right, task_id),
                 same_prompt=None,
             )
@@ -108,7 +116,6 @@ class StoreComparisonController(ComparisonController):
             if comparable
             else "Choose two runs with answers to the same tasks."
         )
-        notices = snapshot.notices.copy()
         if not snapshot.runs:
             notices.append(
                 "Generate echo answers or import the EvalPlus archive to get started."
@@ -133,8 +140,8 @@ class StoreComparisonController(ComparisonController):
                 )
                 for run in snapshot.runs.values()
             ],
-            left=_side_view("left", left, snapshot.total),
-            right=_side_view("right", right, snapshot.total),
+            left=_side_view("left", left, snapshot.total, left_scores),
+            right=_side_view("right", right, snapshot.total, right_scores),
             comparable=comparable,
             comparison_note=comparison_note,
             tasks=tasks,
@@ -145,10 +152,22 @@ class StoreComparisonController(ComparisonController):
                 prompt=snapshot.prompts.get(task_id),
                 position=snapshot.task_ids.index(task_id) + 1,
                 count=len(snapshot.task_ids),
-                left=_task_side(left, task_id),
-                right=_task_side(right, task_id),
+                left=_task_side(left, task_id, left_verdicts),
+                right=_task_side(right, task_id, right_verdicts),
             ),
         )
+
+    def _read_verdicts(
+        self, run: StoredRun | None, notices: list[str]
+    ) -> dict[Oracle, VerdictBatch]:
+        """Read a run's current verdicts while keeping its answers usable on error."""
+        if run is None:
+            return {}
+        try:
+            return VerdictStore(self._store.path / run.key).read().for_run(run)
+        except (OSError, ValueError):
+            notices.append(f"Could not read the saved verdicts for {run.key!r}.")
+            return {}
 
 
 def _experiment_name(run: StoredRun) -> str:
@@ -158,7 +177,9 @@ def _experiment_name(run: StoredRun) -> str:
     return f"{run.model_id} (EvalPlus)" if run.model_id != "unrecorded" else run.key
 
 
-def _side_view(side: Side, run: StoredRun | None, total: int) -> SideView:
+def _side_view(
+    side: Side, run: StoredRun | None, total: int, scores: list[Score]
+) -> SideView:
     """Build a side's run summary, including its answer count and provenance."""
     if run is None:
         return SideView(
@@ -190,7 +211,7 @@ def _side_view(side: Side, run: StoredRun | None, total: int) -> SideView:
         run=run.key,
         runs=[option],
         provenance=_provenance(run),
-        scores=[],
+        scores=scores,
         truncated=sum(answer.status == "length" for answer in run.answers.values()),
         notices=["Original requests are unrecorded in the EvalPlus archive."]
         if run.source == "imported"
@@ -238,18 +259,91 @@ def _has_answer(run: StoredRun | None, task_id: str) -> bool:
     return answer is not None and answer.has_answer
 
 
-def _ungraded_cells() -> list[VerdictCell]:
-    """Create an ungraded task-list cell for each oracle."""
+def _shared_scores(
+    left: dict[Oracle, VerdictBatch],
+    right: dict[Oracle, VerdictBatch],
+    notices: list[str],
+) -> tuple[list[Score], list[Score]]:
+    """Score each oracle on the same graded tasks and settings on both sides."""
+    left_scores: list[Score] = []
+    right_scores: list[Score] = []
+    for oracle in _ORACLES:
+        left_batch, right_batch = left.get(oracle), right.get(oracle)
+        if left_batch is None or right_batch is None:
+            continue
+        if left_batch.identity.settings != right_batch.identity.settings:
+            notices.append(
+                f"Grade both runs with the same {oracle} settings to compare scores."
+            )
+            continue
+
+        shared = left_batch.results.keys() & right_batch.results.keys()
+        graded = [
+            task_id
+            for task_id in shared
+            if left_batch.results[task_id].graded
+            and right_batch.results[task_id].graded
+        ]
+        excluded = sorted(
+            task_id
+            for task_id in shared
+            if (
+                left_batch.results[task_id].status == "excluded"
+                or right_batch.results[task_id].status == "excluded"
+            )
+        )
+        for batch, scores in ((left_batch, left_scores), (right_batch, right_scores)):
+            passed = sum(
+                batch.results[task_id].status == "passed" for task_id in graded
+            )
+            scores.append(
+                Score(
+                    oracle=oracle,
+                    passed=passed,
+                    denominator=len(graded),
+                    pass_at_1=passed / len(graded) if graded else None,
+                    excluded=excluded,
+                    verdict_identity=batch.identity.hash,
+                )
+            )
+    return left_scores, right_scores
+
+
+def _task_verdicts(
+    batches: dict[Oracle, VerdictBatch], task_id: str
+) -> dict[Oracle, SavedVerdict]:
+    """Find the task's verdict in each active grading batch."""
+    return {
+        oracle: batch.results[task_id]
+        for oracle, batch in batches.items()
+        if task_id in batch.results
+    }
+
+
+def _verdict_cells(
+    batches: dict[Oracle, VerdictBatch], task_id: str
+) -> list[VerdictCell]:
+    """Show one task-list cell per oracle, including suites awaiting grading."""
+    saved = _task_verdicts(batches, task_id)
     return [
-        VerdictCell(oracle=oracle, status="not_graded", cause=None)
+        VerdictCell(
+            oracle=oracle, status=saved[oracle].status, cause=saved[oracle].cause
+        )
+        if oracle in saved
+        else VerdictCell(oracle=oracle, status="not_graded", cause=None)
         for oracle in _ORACLES
     ]
 
 
-def _task_side(run: StoredRun | None, task_id: str) -> TaskSide:
-    """Build one task's input, output, and pending verdicts for the selected run."""
+def _task_side(
+    run: StoredRun | None, task_id: str, batches: dict[Oracle, VerdictBatch]
+) -> TaskSide:
+    """Build the selected task's answer, extracted code, and saved verdicts."""
+    saved = _task_verdicts(batches, task_id)
     verdicts = [
-        VerdictView(
+        _verdict_view(batches[oracle], saved[oracle])
+        if oracle in saved
+        else VerdictView(
             oracle=oracle,
             status="not_graded",
             cause=None,
@@ -278,7 +372,9 @@ def _task_side(run: StoredRun | None, task_id: str) -> TaskSide:
             content=answer.content,
             reasoning=answer.reasoning,
             reasoning_field=answer.reasoning_field,
-            code=None,
+            code=next(
+                (saved[oracle].code for oracle in _ORACLES if oracle in saved), None
+            ),
             finish_reason=answer.finish_reason,
             completion_tokens=None
             if answer.usage is None
@@ -286,4 +382,23 @@ def _task_side(run: StoredRun | None, task_id: str) -> TaskSide:
             attempts=answer.attempts,
         ),
         verdicts=verdicts,
+    )
+
+
+def _verdict_view(batch: VerdictBatch, verdict: SavedVerdict) -> VerdictView:
+    """Present the verdict with the settings that produced it."""
+    settings = batch.identity.settings
+    environment = settings.runner
+    return VerdictView(
+        oracle=batch.identity.oracle,
+        status=verdict.status,
+        cause=verdict.cause,
+        owner=None if verdict.cause is None else OWNER[verdict.cause],
+        seconds=verdict.seconds,
+        limit_seconds=settings.timeout_seconds,
+        runner=(
+            f"{environment.runner_sha256[:12]} · Python {environment.python} · "
+            f"NumPy {environment.numpy or 'unavailable'}"
+        ),
+        detail=verdict.detail,
     )

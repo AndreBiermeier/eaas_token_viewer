@@ -75,7 +75,14 @@ After setting up `runner/`, grade one saved answer from `backend/`.
 uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
 ```
 
-`grade` runs each selected answer and suite in a child process and prints verdicts and counts. Omit `--oracle` to select both base and plus, or use `--oracle plus` for plus alone. Omit the task IDs to select every saved answer in the run. Saving verdicts and reusing them are the next grading step.
+`grade` saves each new verdict in `backend/runs/<run>/verdicts.json` and prints the counts. Running the same command again reuses verdicts for unchanged answers and grading settings. Omit `--oracle` to select both suites, and omit task IDs to select every saved answer in the run. Use `--timeout SECONDS` to grade with a different limit from the default of 30 seconds per answer and suite.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli grade echo
+uv run python -m token_viewer.humaneval.cli grade gpt-4_temp_0.0
+```
+
+Reload `/humaneval.html` to see the saved verdicts and pass@1 on the tasks graded on both sides.
 
 **Debugging the comparison.** For one click, stop the back end, keep Vite running, and start **Full stack: back end + comparison page** under **Run and Debug**, as in section 3 of the README. First breakpoints: in the page, the handler for a click on a task, in `drawTasks` in `frontend/src/humaneval/main.ts`; in the back end, the route `select_task` in `humaneval/api.py`, then your controller's `select_task`.
 

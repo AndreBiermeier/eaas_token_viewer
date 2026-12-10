@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from pydantic import BaseModel
@@ -38,16 +38,34 @@ def load_answers(path: str | Path) -> dict[str, Any]:
     return load_json_object(path)
 
 
-def save_answers(answers: dict[str, Any], path: str | Path) -> None:
-    """Write a complete answers dictionary to a JSON file."""
-    text = json.dumps(answers, ensure_ascii=False, indent=2) + "\n"
+def save_json_object(data: dict[str, Any], path: str | Path) -> None:
+    """Write a complete JSON object and replace the old file atomically."""
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    with TemporaryDirectory(dir=destination.parent) as directory:
-        temporary_path = Path(directory) / destination.name
-        temporary_path.write_text(text, encoding="utf-8")
+    # Create the file beside its destination so it inherits the run folder's ACL.
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(text)
         temporary_path.replace(destination)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def save_answers(answers: dict[str, Any], path: str | Path) -> None:
+    """Write a complete answers dictionary to a JSON file."""
+    save_json_object(answers, path)
 
 
 def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:

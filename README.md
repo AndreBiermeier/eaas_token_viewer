@@ -10,7 +10,11 @@ Starter: the second exercise turns this repository into a small HumanEval+ compa
 
 ## HumanEval+ comparison
 
-Milestone 1 stores echo and the imported EvalPlus GPT-4 run and shows their answers side by side for 164 tasks on `/humaneval.html`. Grading begins in milestone 2. [Run the comparison](HUMANEVAL.md#2-run-it) · [Milestone 1 decisions](DECISIONS.md#milestone-1)
+The comparison shows echo and the imported EvalPlus GPT-4 answers side by side on `/humaneval.html`. The `grade` command saves base and plus verdicts, and the page computes pass@1 over tasks graded with matching settings on both sides. [Run the comparison](HUMANEVAL.md#2-run-it) · [Store and grading decisions](DECISIONS.md)
+
+The runner uses a separate Python process, a temporary working directory, a time limit and an environment without provider credentials. The process still has the current user's filesystem and network access. [Runner setup and limits](HUMANEVAL.md#6-the-tests-without-docker)
+
+Echo passes 164/164 base and 163/163 plus. The imported GPT-4 run passes 146/164 base and 133/163 plus. We exclude `HumanEval/32` from plus because some added inputs violate its leading-coefficient constraint. [Grading decisions and EvalPlus comparison](DECISIONS.md#milestone-2)
 
 ## 1. Run everything
 

@@ -3,12 +3,20 @@
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
-from token_viewer.humaneval.extract import extract_code
-from token_viewer.humaneval.runner import Verdict, run_test
+from token_viewer.humaneval.extract import EXTRACTOR_VERSION, extract_code
+from token_viewer.humaneval.runner import DEFAULT_TIMEOUT_SECONDS, run_test
 from token_viewer.humaneval.store import StoredAnswer, StoredRun
+from token_viewer.humaneval.verdicts import (
+    GradingSettings,
+    RunnerEnvironment,
+    Verdict,
+    VerdictIdentity,
+    hash_json,
+)
 from token_viewer.humaneval.vocabulary import Oracle
 
 TaskRecords: TypeAlias = dict[str, dict[str, Any]]
+_PLUS_EXCLUSIONS = {"HumanEval/32": "Some plus inputs have a zero leading coefficient."}
 
 
 @dataclass(frozen=True)
@@ -77,7 +85,43 @@ def prepare_grade_inputs(
     return inputs
 
 
-def grade_answer(item: GradeInput, test: OracleInput) -> Verdict:
+def grading_identity(
+    run_key: str,
+    oracle: Oracle,
+    tasks: TaskRecords,
+    suite: TaskRecords,
+    runner: RunnerEnvironment,
+    timeout_seconds: float,
+) -> VerdictIdentity:
+    """Identify the full suite so partial grades can extend the same batch."""
+    exclusions = _PLUS_EXCLUSIONS if oracle == "plus" else {}
+    tests = {
+        task_id: (
+            task.get("entry_point"),
+            task.get("prompt"),
+            suite.get(task_id, {}).get("test"),
+        )
+        for task_id, task in tasks.items()
+        if task_id not in exclusions
+    }
+    return VerdictIdentity(
+        run_key=run_key,
+        oracle=oracle,
+        settings=GradingSettings(
+            tests_sha256=hash_json({"tests": tests, "exclusions": exclusions}),
+            extractor_version=EXTRACTOR_VERSION,
+            runner=runner,
+            timeout_seconds=timeout_seconds,
+        ),
+    )
+
+
+def grade_answer(
+    item: GradeInput,
+    test: OracleInput,
+    *,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+) -> Verdict:
     """Record an exclusion or grade one prepared answer and test suite."""
     if test.exclusion is not None:
         return Verdict(status="excluded", cause="excluded", detail=test.exclusion)
@@ -97,6 +141,7 @@ def grade_answer(item: GradeInput, test: OracleInput) -> Verdict:
         prompt=item.prompt,
         entry_point=item.entry_point,
         test_code=test.test_code,
+        timeout_seconds=timeout_seconds,
     )
 
 
@@ -104,12 +149,12 @@ def _select_tests(task_id: str, suites: dict[Oracle, TaskRecords]) -> list[Oracl
     """Select executable tests and record the exercise's plus exclusion."""
     tests: list[OracleInput] = []
     for oracle, suite in suites.items():
-        if oracle == "plus" and task_id == "HumanEval/32":
+        if oracle == "plus" and (exclusion := _PLUS_EXCLUSIONS.get(task_id)):
             tests.append(
                 OracleInput(
                     oracle=oracle,
                     test_code=None,
-                    exclusion="Some plus inputs have a zero leading coefficient.",
+                    exclusion=exclusion,
                 )
             )
             continue

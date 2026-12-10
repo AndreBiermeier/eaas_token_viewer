@@ -1,7 +1,9 @@
 """Run one benchmark test suite in the child process."""
 
 import json
+import platform
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 
@@ -81,7 +83,14 @@ def _check_answer(request: dict[str, str]) -> dict[str, str]:
 
 
 def main() -> None:
-    """Read the parent's request and write one machine-readable verdict."""
+    """Report version metadata or read a request and write its verdict."""
+    if sys.argv[1:] == ["--environment"]:
+        try:
+            numpy_version: str | None = version("numpy")
+        except PackageNotFoundError:
+            numpy_version = None
+        print(json.dumps({"python": platform.python_version(), "numpy": numpy_version}))
+        return
     request_path, result_path = map(Path, sys.argv[1:])
     request = json.loads(request_path.read_text(encoding="utf-8"))
     verdict = _check_answer(request)

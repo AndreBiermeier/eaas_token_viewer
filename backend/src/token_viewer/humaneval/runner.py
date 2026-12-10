@@ -3,13 +3,13 @@
 import json
 import os
 import subprocess
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from pydantic import BaseModel
-
-from token_viewer.humaneval.vocabulary import Cause, VerdictStatus
+from token_viewer.humaneval.verdicts import RunnerEnvironment, hash_json
+from token_viewer.humaneval.verdicts import Verdict as Verdict
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 _RUNNER_DIRECTORY = Path(__file__).resolve().parents[4] / "runner"
@@ -21,13 +21,12 @@ _RUNNER_PYTHON = (
 _WORKER = _RUNNER_DIRECTORY / "run_task.py"
 
 
-class Verdict(BaseModel):
-    """The result of one answer evaluated against one suite."""
-
-    status: VerdictStatus
-    cause: Cause | None = None
-    detail: str = ""
-    seconds: float | None = None
+def _interpreter_path(python: Path) -> Path:
+    """Find the runner interpreter without resolving its virtualenv symlink."""
+    interpreter = python.absolute()
+    if not interpreter.is_file():
+        raise FileNotFoundError("Runner Python is missing. Run `uv sync` in `runner/`.")
+    return interpreter
 
 
 def _child_environment(directory: Path) -> dict[str, str]:
@@ -36,6 +35,32 @@ def _child_environment(directory: Path) -> dict[str, str]:
     if system_root := os.environ.get("SYSTEMROOT"):
         environment["SYSTEMROOT"] = system_root
     return environment
+
+
+def read_runner_environment() -> RunnerEnvironment:
+    """Read the identity of the worker and its actual Python and NumPy versions."""
+    interpreter = _interpreter_path(_RUNNER_PYTHON)
+    with TemporaryDirectory(prefix="humaneval-") as temporary:
+        directory = Path(temporary)
+        try:
+            process = subprocess.run(  # noqa: S603  # A fixed worker probes version metadata.
+                [str(interpreter), "-I", "-B", str(_WORKER), "--environment"],
+                cwd=directory,
+                env=_child_environment(directory),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10,
+                check=True,
+            )
+        except subprocess.SubprocessError as error:
+            raise OSError(
+                "Could not read the runner's Python and NumPy versions."
+            ) from error
+    fields = json.loads(process.stdout)
+    fields["runner_sha256"] = hash_json(
+        [sha256(path.read_bytes()).hexdigest() for path in (Path(__file__), _WORKER)]
+    )
+    return RunnerEnvironment.model_validate(fields)
 
 
 def run_test(
@@ -52,9 +77,7 @@ def run_test(
     Raises:
         FileNotFoundError: If the runner interpreter has not been installed.
     """
-    interpreter = python.absolute()
-    if not interpreter.is_file():
-        raise FileNotFoundError("Runner Python is missing. Run `uv sync` in `runner/`.")
+    interpreter = _interpreter_path(python)
 
     with TemporaryDirectory(prefix="humaneval-") as temporary:
         directory = Path(temporary)

@@ -4,6 +4,7 @@ import argparse
 import re
 import tomllib
 from collections import Counter
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -11,7 +12,16 @@ from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
 from token_viewer.humaneval.extract import EXTRACTOR_VERSION
-from token_viewer.humaneval.grade import TaskRecords, grade_answer, prepare_grade_inputs
+from token_viewer.humaneval.grade import (
+    TaskRecords,
+    grade_answer,
+    grading_identity,
+    prepare_grade_inputs,
+)
+from token_viewer.humaneval.runner import (
+    DEFAULT_TIMEOUT_SECONDS,
+    read_runner_environment,
+)
 from token_viewer.humaneval.store import (
     ECHO_RUN,
     RunStore,
@@ -32,6 +42,7 @@ from token_viewer.humaneval.store import (
 from token_viewer.humaneval.store import (
     save_answers as save_answers,
 )
+from token_viewer.humaneval.verdicts import SavedVerdict, VerdictStore
 from token_viewer.humaneval.vocabulary import Oracle, VerdictStatus
 
 PATH_TO_ANSWERS = RUNS_DIRECTORY / ECHO_RUN / "answers.json"
@@ -158,8 +169,13 @@ def _generate_answers(
     return saved, len(task_ids) - saved
 
 
-def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> None:
-    """Run the selected suites and print verdicts and counts."""
+def _grade_run(
+    run_key: str, task_ids: list[str], *, oracle: Oracle | None, timeout_seconds: float
+) -> None:
+    """Grade or reuse each selected answer and suite, saving every new verdict."""
+    if not isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("the timeout must be a positive finite number of seconds")
+
     run = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read_run(run_key)
     tasks = load_tasks(PATH_TO_TASKS)
     suites: dict[Oracle, TaskRecords] = {}
@@ -169,14 +185,33 @@ def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> N
         suites["plus"] = load_tasks(PATH_TO_PLUS_TASKS)
 
     inputs = prepare_grade_inputs(run, tasks, task_ids, suites=suites)
+    runner = read_runner_environment()
+    identities = {
+        name: grading_identity(run.key, name, tasks, suite, runner, timeout_seconds)
+        for name, suite in suites.items()
+    }
+    store = VerdictStore(RUNS_DIRECTORY / run.key)
+    ledger = store.read()
     counts = {name: Counter[VerdictStatus]() for name in suites}
+    reused = graded = 0
     print(
         f"Grading {run.key!r} ({len(inputs)} selected, extractor {EXTRACTOR_VERSION}).",
         flush=True,
     )
     for item in inputs:
         for test in item.tests:
-            verdict = grade_answer(item, test)
+            identity = identities[test.oracle]
+            verdict = ledger.cached(identity, item.task_id, item.answer)
+            if verdict is None:
+                result = grade_answer(item, test, timeout_seconds=timeout_seconds)
+                verdict = SavedVerdict.from_answer(item.answer, item.code, result)
+                store.update(identity, {item.task_id: verdict})
+                graded += 1
+            else:
+                if ledger.active.get(test.oracle) != identity.hash:
+                    store.update(identity, {})
+                reused += 1
+            ledger.active[test.oracle] = identity.hash
             counts[test.oracle][verdict.status] += 1
             line = f"{item.task_id} {test.oracle} {verdict.status}"
             if verdict.cause and verdict.cause != verdict.status:
@@ -190,6 +225,7 @@ def _grade_run(run_key: str, task_ids: list[str], *, oracle: Oracle | None) -> N
             f"{name}: {count['passed']} passed, {count['failed']} failed, "
             f"{count['excluded']} excluded, {count['not_graded']} ungraded."
         )
+    print(f"{graded} new verdicts, {reused} reused.")
 
 
 def main() -> None:
@@ -213,6 +249,13 @@ def main() -> None:
     grade_parser.add_argument(
         "--oracle", choices=("base", "plus"), help="Test suite (default: both)"
     )
+    grade_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        metavar="SECONDS",
+        help=f"Time limit per answer and suite (default: {DEFAULT_TIMEOUT_SECONDS:g})",
+    )
     args = parser.parse_args()
 
     match args.command:
@@ -229,7 +272,12 @@ def main() -> None:
                 import_parser.error(str(error))
         case "grade":
             try:
-                _grade_run(args.run, args.task_ids, oracle=args.oracle)
+                _grade_run(
+                    args.run,
+                    args.task_ids,
+                    oracle=args.oracle,
+                    timeout_seconds=args.timeout,
+                )
             except (
                 OSError,
                 EOFError,
