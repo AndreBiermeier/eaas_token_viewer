@@ -84,6 +84,19 @@ uv run python -m token_viewer.humaneval.cli grade gpt-4_temp_0.0
 
 Reload `/humaneval.html` to see the saved verdicts and pass@1 on the tasks graded on both sides.
 
+**Generate Nemotron through OpenRouter.** Put `OPENROUTER_API_KEY` in the ignored `backend/.env`. From `backend/`, run the first 20 tasks and repeat the same command to verify reuse.
+
+```powershell
+$tasks = 0..19 | ForEach-Object { "HumanEval/$_" }
+uv run python -m token_viewer.humaneval.cli generate nemotron-openrouter-greedy @tasks
+```
+
+The command prints the run ID and the saved, reused, and failed counts. Check that the run reports no unexpected reasoning. If it reports a retry time, wait until that time before rerunning. Once all 20 tasks have final answers, replace `RUN_ID` below with the printed ID to grade them with both suites.
+
+```console
+uv run python -m token_viewer.humaneval.cli grade RUN_ID
+```
+
 **Debugging the comparison.** For one click, stop the back end, keep Vite running, and start **Full stack: back end + comparison page** under **Run and Debug**, as in section 3 of the README. First breakpoints: in the page, the handler for a click on a task, in `drawTasks` in `frontend/src/humaneval/main.ts`; in the back end, the route `select_task` in `humaneval/api.py`, then your controller's `select_task`.
 
 For one grading, add a configuration of your own to `backend/.vscode/launch.json`, like **Back end: uvicorn** but with your command's module and arguments, for example:
@@ -132,10 +145,11 @@ All the data comes from the fake controller until `humaneval/wiring.py` builds y
 | `sampling` | exactly the fields to send, with their values; a field left out is not sent, and the provider chooses it. The fields that count as sampling and length, for "not sent" on the page: `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `seed`, `max_tokens` |
 | `price` | USD per million `input` and `output` tokens, with its `source` and the day it was `read_on` |
 
-The starter ships two entries:
+The registry entries:
 
 - `echo`: the route that answers every task with its own reference solution (section 4).
 - `nemotron-nvidia-build-greedy`: Nemotron 3.5 Lightning on NVIDIA Build, thinking off, temperature 0, `top_p` 1, `seed` 1234, `max_tokens` 2048. It declares the NVFP4 repository at the revision the course repository's `token_lab` pins, in [tokenize_chat.py](https://github.com/L3GJ0N/engineering_agentic_ai_systems_hs_aalen/blob/main/token_lab/src/eaas_token_lab/tokenize_chat.py). NVIDIA Build does not say which checkpoint it serves, so this is a claim.
+- `nemotron-openrouter-greedy`: The implemented Nemotron route uses OpenRouter's free variant with thinking off, temperature 0, `top_p` 1, and `max_tokens` 2048. The request sends those sampling fields. The NVFP4 checkpoint revision from the course is a declaration, and the run separately records the model and provider reported by OpenRouter. [Model listing](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free)
 
 The two routes to Nemotron 3.5 Lightning, as the course repository's [llm_inference](https://github.com/L3GJ0N/engineering_agentic_ai_systems_hs_aalen/tree/main/llm_inference) shows them, with one request each on 29 November 2026:
 

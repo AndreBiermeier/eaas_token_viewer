@@ -1,5 +1,6 @@
 """Prepare answer code and benchmark tests for grading."""
 
+import ast
 from dataclasses import dataclass
 from typing import Any, TypeAlias
 
@@ -72,6 +73,11 @@ def prepare_grade_inputs(
             if answer.has_answer
             else None
         )
+        if answer.status == "length" and code is not None:
+            try:
+                ast.parse(code)
+            except SyntaxError:
+                code = None
         inputs.append(
             GradeInput(
                 task_id=task_id,

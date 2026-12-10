@@ -3,6 +3,9 @@
 import gzip
 import json
 import re
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -11,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from token_viewer.humaneval.echo import ECHO_MODEL
-from token_viewer.humaneval.vocabulary import AnswerStatus, RunSource
+from token_viewer.humaneval.vocabulary import AnswerStatus, RunSource, Thinking
 
 RUNS_DIRECTORY = Path("runs")
 PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
@@ -68,6 +71,23 @@ def save_answers(answers: dict[str, Any], path: str | Path) -> None:
     save_json_object(answers, path)
 
 
+@contextmanager
+def write_lock(path: Path) -> Iterator[None]:
+    """Give one process exclusive access to update a store record."""
+    with path.open("a+b") as lock:
+        lock.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        # Closing the OS handle also releases the lock after an interruption.
+        yield
+
+
 def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
     """Load tasks from the gzip-compressed JSON Lines dataset."""
     tasks = {}
@@ -116,6 +136,8 @@ class StoredRun:
     model_id: str
     answers: dict[str, StoredAnswer]
     temperature: str | None = None
+    route: str | None = None
+    thinking: Thinking = "unavailable"
 
     @property
     def answered(self) -> int:
@@ -210,6 +232,23 @@ def _load_run(answer_path: Path) -> StoredRun:
                     task_id: _echo_answer(record) for task_id, record in records.items()
                 },
             )
+        case "generated" if metadata.get("route") == "openrouter":
+            model_id = metadata.get("model")
+            sampling = metadata.get("sampling", {})
+            if not isinstance(model_id, str) or not isinstance(sampling, dict):
+                raise ValueError("Invalid OpenRouter model or sampling metadata.")
+            temperature_value = sampling.get("temperature")
+            return StoredRun(
+                key=key,
+                source="generated",
+                model_id=model_id,
+                temperature=None
+                if temperature_value is None
+                else str(temperature_value),
+                route="OpenRouter",
+                thinking="off",
+                answers=_load_answer_records(records),
+            )
         case "imported":
             provenance = metadata.get("provenance", {})
             if not isinstance(provenance, dict):
@@ -224,15 +263,20 @@ def _load_run(answer_path: Path) -> StoredRun:
                 source="imported",
                 model_id=model[1] if model else "unrecorded",
                 temperature=temperature[1] if temperature else None,
-                answers={
-                    task_id: StoredAnswer.model_validate(
-                        {**record["final"], "attempts": len(record["attempts"])}
-                    )
-                    for task_id, record in records.items()
-                },
+                answers=_load_answer_records(records),
             )
         case _:
             raise ValueError(f"Unsupported run source {source!r} in {key!r}")
+
+
+def _load_answer_records(records: dict[str, Any]) -> dict[str, StoredAnswer]:
+    """Read the recorded final answer and attempt count for each task."""
+    return {
+        task_id: StoredAnswer.model_validate(
+            {**record["final"], "attempts": len(record["attempts"])}
+        )
+        for task_id, record in records.items()
+    }
 
 
 def _echo_answer(record: dict[str, Any]) -> StoredAnswer:

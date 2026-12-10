@@ -1,5 +1,52 @@
 # HumanEval+ decisions
 
+## Commands
+
+### Start the backend and frontend
+
+Open two PowerShell terminals at the repository root. Start the backend in the first terminal.
+
+```powershell
+cd backend
+uv run python -m uvicorn token_viewer.api:app --host 127.0.0.1 --port 8000 --reload --reload-dir src
+```
+
+Start the frontend in the second terminal.
+
+```powershell
+cd frontend
+npm run dev -- --host 127.0.0.1
+```
+
+Open [the HumanEval+ comparison](http://127.0.0.1:5173/humaneval.html).
+
+### Generate, import, and grade
+
+Run these in PowerShell from `backend/`. Grading uses the environment in `runner/`, and Nemotron generation uses `OPENROUTER_API_KEY` from your environment or `backend/.env`. [Setup](HUMANEVAL.md#2-run-it)
+
+```powershell
+# Generate echo answers and import the shared GPT-4 answers.
+uv run python -m token_viewer.humaneval.cli generate echo
+uv run python -m token_viewer.humaneval.cli import downloads/gpt-4_temp_0.0.zip
+
+# Grade echo and GPT-4 with both suites.
+uv run python -m token_viewer.humaneval.cli grade echo
+uv run python -m token_viewer.humaneval.cli grade gpt-4_temp_0.0
+
+# Generate the first 20 Nemotron answers through OpenRouter.
+$tasks = 0..19 | ForEach-Object { "HumanEval/$_" }
+uv run python -m token_viewer.humaneval.cli generate nemotron-openrouter-greedy @tasks
+
+# Grade the saved Nemotron run with both suites.
+uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--2a12f7b50599
+```
+
+Changing the Nemotron settings changes the run ID. Use the ID printed by `generate` to grade that run. For a quick base-only check of one task, run the following command.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
+```
+
 ## Milestone 1
 
 - **Inputs and echo.** We checked the size and SHA-256 of the three HumanEval+ files and the GPT-4 archive against the pinned values. `generate echo` reads the task ID, prompt, and reference solution from the compressed JSONL dataset. It combines the prompt and solution into a chat-shaped answer locally. [Source manifest](backend/sources.toml)
@@ -44,3 +91,10 @@
 
 - **Base difference.** Comparing the same programs with the reference outputs on `base_input` yielded 145 passes. Only `HumanEval/95` changed. The original assertions reject the integer key `5`. The reference comparison also rejects the string key `"5"`, which the imported answer accepts as lowercase. [EvalPlus evaluator](https://github.com/evalplus/evalplus/blob/v0.1.0/evalplus/evaluate.py)
 - **Plus difference.** The reason for the three-pass gap between our local result and the published EvalPlus result is unknown. [Published leaderboard results](https://evalplus.github.io/results.json)
+
+## Milestone 3
+
+- **Route and prompt.** The `nemotron-openrouter-greedy` entry sends one `humaneval-chat-v1` user message built from the dataset's `prompt` field. Requests sends the configured model and sampling fields with `reasoning.enabled` set to false. The saved request holds the body, while the key is passed in the HTTP header. Returned reasoning text and nonzero reasoning-token counts trigger a report naming the task. [Registry](backend/registry.toml) · [Request code](backend/src/token_viewer/humaneval/openrouter.py)
+- **Generation identity.** The hash covers the dataset bytes, prompt template version, OpenRouter route and endpoint, the declared checkpoint, and the request settings. We use the declared Hugging Face commit as the checkpoint identifier because it identifies the published revision. Measured provider and model names come separately from the response. A change to the settings gets a new run directory. Adding task IDs extends the same run. [Generation code](backend/src/token_viewer/humaneval/generation.py)
+- **Resume and failures.** The run saves each attempt and final status in its `answers.json`. A later call requests failed and missing tasks. It reuses normal, empty, and length-limited answers. The client sends at most one request per task per invocation. It stops on rate limits, configuration errors, or a retry deadline and records the applicable deadline for a later invocation. Other failures, such as a timeout or a 5xx without a retry hint, allow it to continue to the next task. [OpenRouter tests](backend/tests/test_humaneval_openrouter.py)
+- **Live check.** Run `nemotron-openrouter-greedy--2a12f7b50599` saved answers for `HumanEval/0` through `HumanEval/19`. All 20 responses reported the Nvidia provider and zero reasoning tokens, with no reasoning text. The repeated generation requested zero new answers. The run passed all 20 tasks with each oracle. [Commands](HUMANEVAL.md#2-run-it)

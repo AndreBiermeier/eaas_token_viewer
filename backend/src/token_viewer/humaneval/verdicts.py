@@ -1,9 +1,6 @@
 """Store grading results and preserve earlier grading configurations."""
 
 import json
-import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -15,6 +12,7 @@ from token_viewer.humaneval.store import (
     StoredRun,
     load_json_object,
     save_json_object,
+    write_lock,
 )
 from token_viewer.humaneval.vocabulary import Cause, Oracle, VerdictStatus
 
@@ -178,7 +176,7 @@ class VerdictStore:
         self, identity: VerdictIdentity, results: dict[str, SavedVerdict]
     ) -> None:
         """Merge new verdicts and publish their identity for the comparison page."""
-        with _write_lock(self._file.with_suffix(".lock")):
+        with write_lock(self._file.with_suffix(".lock")):
             ledger = self.read()
             key = identity.hash
             if not results and ledger.active.get(identity.oracle) == key:
@@ -187,20 +185,3 @@ class VerdictStore:
             batch.results.update(results)
             ledger.active[identity.oracle] = key
             save_json_object(ledger.model_dump(mode="json"), self._file)
-
-
-@contextmanager
-def _write_lock(path: Path) -> Iterator[None]:
-    """Serialize short read-modify-write updates across grading processes."""
-    with path.open("a+b") as lock:
-        lock.seek(0)
-        if sys.platform == "win32":
-            import msvcrt
-
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        # Closing the OS handle also releases the lock after an interruption.
-        yield

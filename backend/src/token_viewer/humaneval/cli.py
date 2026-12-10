@@ -12,6 +12,11 @@ from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
 from token_viewer.humaneval.extract import EXTRACTOR_VERSION
+from token_viewer.humaneval.generation import (
+    GenerationSummary,
+    OpenRouterExperiment,
+    generate_openrouter,
+)
 from token_viewer.humaneval.grade import (
     TaskRecords,
     grade_answer,
@@ -137,8 +142,8 @@ class _GenerateError(ValueError):
 
 def _generate_answers(
     experiment_key: str, requested_task_ids: list[str]
-) -> tuple[int, int]:
-    """Generate missing answers and return the saved and reused counts.
+) -> tuple[int, int] | GenerationSummary:
+    """Generate missing answers for the selected experiment and tasks.
 
     Raises:
         _GenerateError: If the experiment, its route, or a requested task is unknown.
@@ -146,10 +151,8 @@ def _generate_answers(
     with PATH_TO_REGISTRY.open("rb") as registry_file:
         registry = tomllib.load(registry_file)
     experiment = registry.get(experiment_key)
-    if experiment is None:
+    if not isinstance(experiment, dict):
         raise _GenerateError(f"unknown registry entry {experiment_key!r}")
-    if experiment.get("route") != "echo":
-        raise _GenerateError(f"unsupported generation route for {experiment_key!r}")
 
     tasks = load_tasks(PATH_TO_TASKS)
     task_ids = list(dict.fromkeys(requested_task_ids)) or list(tasks)
@@ -157,6 +160,24 @@ def _generate_answers(
     if missing_ids:
         raise _GenerateError(f"unknown task IDs: {', '.join(missing_ids)}")
 
+    match experiment.get("route"):
+        case "echo":
+            return _generate_echo(tasks, task_ids)
+        case "openrouter":
+            return generate_openrouter(
+                experiment_key,
+                OpenRouterExperiment.model_validate(experiment),
+                {task_id: tasks[task_id]["prompt"] for task_id in task_ids},
+                PATH_TO_TASKS,
+                RUNS_DIRECTORY,
+                PATH_TO_REGISTRY.with_name(".env"),
+            )
+        case _:
+            raise _GenerateError(f"unsupported generation route for {experiment_key!r}")
+
+
+def _generate_echo(tasks: TaskRecords, task_ids: list[str]) -> tuple[int, int]:
+    """Save tasks missing from the existing echo run."""
     answers = load_answers(PATH_TO_ANSWERS)
     saved = 0
     for task_id in task_ids:
@@ -167,6 +188,27 @@ def _generate_answers(
         save_answers(answers, PATH_TO_ANSWERS)
         saved += 1
     return saved, len(task_ids) - saved
+
+
+def _print_generation(summary: tuple[int, int] | GenerationSummary) -> None:
+    """Report the run to grade, request counts, and any reason to pause."""
+    if isinstance(summary, tuple):
+        saved, reused = summary
+        print(f"{saved} saved, {reused} reused.")
+        return
+    print(
+        f"Run {summary.run_id}: {summary.saved} saved, "
+        f"{summary.reused} reused, {summary.failed} failed."
+    )
+    if summary.stopped_after:
+        print(f"Stopped after {summary.stopped_after}")
+    if summary.retry_at:
+        print(f"Retry this run after {summary.retry_at}.")
+    if summary.reasoning_tasks:
+        print(
+            f"Thinking off was requested, but reasoning was reported for: "
+            f"{', '.join(summary.reasoning_tasks)}."
+        )
 
 
 def _grade_run(
@@ -261,10 +303,9 @@ def main() -> None:
     match args.command:
         case "generate":
             try:
-                saved, reused = _generate_answers(args.experiment, args.task_ids)
-            except _GenerateError as error:
+                _print_generation(_generate_answers(args.experiment, args.task_ids))
+            except (OSError, EOFError, ValueError) as error:
                 generate_parser.error(str(error))
-            print(f"{saved} saved, {reused} reused.")
         case "import":
             try:
                 import_evalplus_run(args.archive)

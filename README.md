@@ -16,6 +16,8 @@ The runner uses a separate Python process, a temporary working directory, a time
 
 Echo passes 164/164 base and 163/163 plus. The imported GPT-4 run passes 146/164 base and 133/163 plus. We exclude `HumanEval/32` from plus because some added inputs violate its leading-coefficient constraint. [Grading decisions and EvalPlus comparison](DECISIONS.md#milestone-2)
 
+The Nemotron experiment uses OpenRouter's free variant with thinking off. Its first 20 tasks passed 20/20 base and 20/20 plus. All 20 responses reported zero reasoning tokens and returned no reasoning text. Generation records failed attempts and retries those tasks on a later invocation. It stops on rate limits or request errors that require intervention and reports a retry time when available. [Commands](HUMANEVAL.md#2-run-it) · [Generation decisions](DECISIONS.md#milestone-3)
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.

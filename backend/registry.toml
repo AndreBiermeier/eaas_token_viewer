@@ -49,3 +49,25 @@ input = 0.0
 output = 0.0
 source = "NVIDIA API Trial on build.nvidia.com: free, up to 40 requests per minute"
 read_on = "2026-11-29"
+
+[nemotron-openrouter-greedy]
+route = "openrouter"
+model = "nvidia/nemotron-3.5-lightning:free"
+thinking = "off"
+prompt_template = "humaneval-chat-v1"
+
+[nemotron-openrouter-greedy.declared]
+repo = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"
+revision = "bee7596271d1495f6992ae224aefde4410e816b8"
+quantization = "nvfp4"
+
+[nemotron-openrouter-greedy.sampling]
+temperature = 0.0
+top_p = 1.0
+max_tokens = 2048
+
+[nemotron-openrouter-greedy.price]
+input = 0.0
+output = 0.0
+source = "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free"
+read_on = "2026-12-10"

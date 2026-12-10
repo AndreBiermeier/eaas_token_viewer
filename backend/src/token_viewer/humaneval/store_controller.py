@@ -172,6 +172,8 @@ class StoreComparisonController(ComparisonController):
 
 def _experiment_name(run: StoredRun) -> str:
     """Label an experiment using its source and recorded model name."""
+    if run.route is not None:
+        return f"{run.model_id} ({run.route})"
     if run.source == "generated":
         return "Echo (reference solution)"
     return f"{run.model_id} (EvalPlus)" if run.model_id != "unrecorded" else run.key
@@ -232,7 +234,7 @@ def _provenance(run: StoredRun) -> Provenance:
     return Provenance(
         declared_repo=None,
         declared_revision=None,
-        route="echo" if run.source == "generated" else "EvalPlus import",
+        route=run.route or ("echo" if run.source == "generated" else "EvalPlus import"),
         model_id=run.model_id,
         routing=None,
         reported=[
@@ -240,7 +242,7 @@ def _provenance(run: StoredRun) -> Provenance:
             for (provider, model), count in sorted(counts.items())
         ],
         mixed=len(counts) > 1,
-        thinking="unavailable",
+        thinking=run.thinking,
         sampling=[]
         if run.temperature is None
         else [SentField(name="temperature", value=run.temperature)],
@@ -358,14 +360,20 @@ def _task_side(
     if run is None or (answer := run.answers.get(task_id)) is None:
         return TaskSide(input=None, output=None, verdicts=verdicts)
 
+    if run.route is not None:
+        input_note = (
+            f"Generated via {run.route}. The request is recorded in the run store."
+        )
+    elif run.source == "generated":
+        input_note = "Echo used the benchmark prompt and reference solution locally."
+    else:
+        input_note = "Original request unrecorded in the EvalPlus archive."
     return TaskSide(
         input=InputView(
             messages=[],
             sent=[],
             prompt_tokens=None if answer.usage is None else answer.usage.prompt_tokens,
-            note="Echo used the benchmark prompt and reference solution locally."
-            if run.source == "generated"
-            else "Original request unrecorded in the EvalPlus archive.",
+            note=input_note,
         ),
         output=OutputView(
             status=answer.status,
