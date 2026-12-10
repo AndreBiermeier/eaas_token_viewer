@@ -99,6 +99,7 @@ def evaluate(payload: dict[str, Any]) -> dict[str, str]:
             compile(payload["reference_code"], "<reference>", "exec"), reference_globals
         )
         reference = reference_globals[entry_point]
+        # Save the results of the executed solution funtion (with the attributes from the input)
         expected = [reference(*copy.deepcopy(arguments)) for arguments in inputs]
     except BaseException as error:
         return _failure("test_load_error", error)
@@ -125,6 +126,8 @@ def evaluate(payload: dict[str, Any]) -> dict[str, str]:
             zip(inputs, expected, strict=True)
         ):
             # actual is the answer's output; expected_output came from the reference.
+            # run the written function of the llm (also with the input of the test) and save the
+            # function answer in actual
             actual = candidate(*copy.deepcopy(arguments))
             # This is where the model answer and trusted reference outputs are compared.
             if not _same_output(actual, expected_output, payload["atol"], numpy):
