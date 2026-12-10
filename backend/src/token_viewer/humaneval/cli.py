@@ -1,8 +1,6 @@
 """Command-line entry point for the HumanEval+ exercise."""
 
 import argparse
-import gzip
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -11,46 +9,28 @@ from typing import Any
 from zipfile import BadZipFile, ZipFile
 
 from token_viewer.humaneval.echo import echo_completion
+from token_viewer.humaneval.store import (
+    ECHO_RUN,
+    load_json_object,
+)
+from token_viewer.humaneval.store import (
+    PATH_TO_TASKS as PATH_TO_TASKS,
+)
+from token_viewer.humaneval.store import (
+    RUNS_DIRECTORY as RUNS_DIRECTORY,
+)
+from token_viewer.humaneval.store import (
+    load_answers as load_answers,
+)
+from token_viewer.humaneval.store import (
+    load_tasks as load_tasks,
+)
+from token_viewer.humaneval.store import (
+    save_answers as save_answers,
+)
 
-PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
-RUNS_DIRECTORY = Path("runs")
-PATH_TO_ANSWERS = RUNS_DIRECTORY / "echo" / "answers.json"
+PATH_TO_ANSWERS = RUNS_DIRECTORY / ECHO_RUN / "answers.json"
 PATH_TO_REGISTRY = Path("registry.toml")
-
-
-def load_answers(path: str | Path) -> dict[str, Any]:
-    """Load answers by task ID, or return an empty dict if the file is absent."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return {}
-
-    answers = json.loads(text)
-    if not isinstance(answers, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
-    return answers
-
-
-def save_answers(answers: dict[str, Any], path: str | Path) -> None:
-    """Write a complete answers dictionary to a JSON file."""
-    text = json.dumps(answers, ensure_ascii=False, indent=2) + "\n"
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-
-    with TemporaryDirectory(dir=destination.parent) as directory:
-        temporary_path = Path(directory) / destination.name
-        temporary_path.write_text(text, encoding="utf-8")
-        temporary_path.replace(destination)
-
-
-def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
-    """Load tasks from the gzip-compressed JSON Lines dataset."""
-    tasks = {}
-    with gzip.open(path, "rt", encoding="utf-8") as file:
-        for line in file:
-            task = json.loads(line)
-            tasks[task["task_id"]] = task
-    return tasks
 
 
 def load_evalplus_archive(path: Path) -> tuple[str, str, dict[str, Any]]:
@@ -101,7 +81,7 @@ def load_evalplus_archive(path: Path) -> tuple[str, str, dict[str, Any]]:
 def import_evalplus_run(path: Path) -> None:
     """Save an EvalPlus run and record where its answers came from."""
     run_id, settings, answers = load_evalplus_archive(path)
-    if run_id.rstrip(".").casefold() == "echo":
+    if run_id.rstrip(".").casefold() == ECHO_RUN:
         raise ValueError("The run name 'echo' is reserved for generated answers")
 
     run_directory = RUNS_DIRECTORY / run_id
@@ -119,7 +99,7 @@ def import_evalplus_run(path: Path) -> None:
     if run_directory.exists():
         if (
             load_answers(answers_path) != answers
-            or load_answers(metadata_path) != metadata
+            or load_json_object(metadata_path) != metadata
         ):
             raise FileExistsError(f"A different run already exists at {run_directory}")
         print(f"{len(answers)} answers already imported in {run_id}.")
@@ -132,6 +112,44 @@ def import_evalplus_run(path: Path) -> None:
         save_answers(answers, staged_run / answers_path.name)
         staged_run.rename(run_directory)
     print(f"Imported {len(answers)} answers into {run_id}.")
+
+
+class _GenerateError(ValueError):
+    """The generation request names an unsupported experiment or task."""
+
+
+def _generate_answers(
+    experiment_key: str, requested_task_ids: list[str]
+) -> tuple[int, int]:
+    """Generate missing answers and return the saved and reused counts.
+
+    Raises:
+        _GenerateError: If the experiment, its route, or a requested task is unknown.
+    """
+    with PATH_TO_REGISTRY.open("rb") as registry_file:
+        registry = tomllib.load(registry_file)
+    experiment = registry.get(experiment_key)
+    if experiment is None:
+        raise _GenerateError(f"unknown registry entry {experiment_key!r}")
+    if experiment.get("route") != "echo":
+        raise _GenerateError(f"unsupported generation route for {experiment_key!r}")
+
+    tasks = load_tasks(PATH_TO_TASKS)
+    task_ids = list(dict.fromkeys(requested_task_ids)) or list(tasks)
+    missing_ids = [task_id for task_id in task_ids if task_id not in tasks]
+    if missing_ids:
+        raise _GenerateError(f"unknown task IDs: {', '.join(missing_ids)}")
+
+    answers = load_answers(PATH_TO_ANSWERS)
+    saved = 0
+    for task_id in task_ids:
+        if task_id in answers:
+            continue
+        task = tasks[task_id]
+        answers[task_id] = echo_completion(task["prompt"], task["canonical_solution"])
+        save_answers(answers, PATH_TO_ANSWERS)
+        saved += 1
+    return saved, len(task_ids) - saved
 
 
 def main() -> None:
@@ -149,37 +167,20 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.command == "import":
-        try:
-            import_evalplus_run(args.archive)
-        except (BadZipFile, OSError, ValueError) as error:
-            import_parser.error(str(error))
-        return
-
-    with PATH_TO_REGISTRY.open("rb") as registry_file:
-        registry = tomllib.load(registry_file)
-    experiment = registry.get(args.experiment)
-    if experiment is None:
-        generate_parser.error(f"unknown registry entry {args.experiment!r}")
-    if experiment.get("route") != "echo":
-        generate_parser.error(f"unsupported generation route for {args.experiment!r}")
-
-    tasks = load_tasks(PATH_TO_TASKS)
-    task_ids: list[str] = list(dict.fromkeys(args.task_ids)) or list(tasks)
-    missing_ids = [task_id for task_id in task_ids if task_id not in tasks]
-    if missing_ids:
-        generate_parser.error(f"unknown task IDs: {', '.join(missing_ids)}")
-
-    answers = load_answers(PATH_TO_ANSWERS)
-    saved = 0
-    for task_id in task_ids:
-        if task_id in answers:
-            continue
-        task = tasks[task_id]
-        answers[task_id] = echo_completion(task["prompt"], task["canonical_solution"])
-        save_answers(answers, PATH_TO_ANSWERS)
-        saved += 1
-    print(f"{saved} saved, {len(task_ids) - saved} reused.")
+    match args.command:
+        case "generate":
+            try:
+                saved, reused = _generate_answers(args.experiment, args.task_ids)
+            except _GenerateError as error:
+                generate_parser.error(str(error))
+            print(f"{saved} saved, {reused} reused.")
+        case "import":
+            try:
+                import_evalplus_run(args.archive)
+            except (BadZipFile, OSError, ValueError) as error:
+                import_parser.error(str(error))
+        case _:
+            parser.error(f"unsupported command {args.command!r}")
 
 
 if __name__ == "__main__":

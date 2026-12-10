@@ -60,7 +60,14 @@ humaneval = "token_viewer.humaneval.cli:main"
 
 to `backend/pyproject.toml`, with `main` in a module of your own, run `uv sync` once in `backend`, and start the command there, as `uv run humaneval ...`. Python's `argparse`, with one subcommand per stage, keeps the arguments readable. A command runs in the back end's environment, with `backend` as its working folder: paths such as `downloads/` are relative to it, and the runner environment lies at `../runner` from there.
 
-Your terminal commands: _yours, the commands and what each one does. They live here, where the presentation starts; your README points here._
+From `backend/`, after verifying the downloads against `sources.toml`, run these commands to fill the comparison store.
+
+```console
+uv run python -m token_viewer.humaneval.cli generate echo
+uv run python -m token_viewer.humaneval.cli import downloads/gpt-4_temp_0.0.zip
+```
+
+`generate echo` saves the reference answers and reuses tasks already saved. Append task IDs such as `HumanEval/0` to limit the run to those tasks. `import` loads the shared GPT-4 answers and their archive settings. Open `/humaneval.html` to inspect both runs.
 
 **Debugging the comparison.** For one click, stop the back end, keep Vite running, and start **Full stack: back end + comparison page** under **Run and Debug**, as in section 3 of the README. First breakpoints: in the page, the handler for a click on a task, in `drawTasks` in `frontend/src/humaneval/main.ts`; in the back end, the route `select_task` in `humaneval/api.py`, then your controller's `select_task`.
 

@@ -8,6 +8,10 @@ Starter: this repository is a shell that runs end to end before any token logic 
 
 Starter: the second exercise turns this repository into a small HumanEval+ comparison, a second page beside the token viewer. [HUMANEVAL.md](HUMANEVAL.md) says what it adds, how to run it and what is yours; the task is in [HUMANEVAL_TASK.md](HUMANEVAL_TASK.md). In a repository made for the second exercise, the token viewer's _Yours_ lines and Starter notes below stay as they are: the comparison gets a README section of its own, as the task sheet's "What your README holds" lists, and the presentation runs from HUMANEVAL.md.
 
+## HumanEval+ comparison
+
+Milestone 1 stores echo and the imported EvalPlus GPT-4 run and shows their answers side by side for 164 tasks on `/humaneval.html`. Grading begins in milestone 2. [Run the comparison](HUMANEVAL.md#2-run-it) · [Milestone 1 decisions](DECISIONS.md#milestone-1)
+
 ## 1. Run everything
 
 Starter: one member of your group creates the group's own repository from this template, with **Use this template > Create a new repository** on this repository's GitHub page, and adds the others as collaborators. Everyone then clones that repository and works there. [GUIDE.md](GUIDE.md#your-groups-repository) has the steps.
@@ -28,7 +32,7 @@ From a fresh clone, open the repository in VS Code as a workspace, not as a fold
 ```console
 cd backend
 uv sync
-uv run uvicorn token_viewer.api:app --port 8000
+uv run python -m uvicorn token_viewer.api:app --port 8000
 ```
 
 The back end now listens on <http://127.0.0.1:8000>; <http://127.0.0.1:8000/docs> lists every route. It does not reload: after you change Python code, stop it with Ctrl+C and start it again ([GUIDE.md](GUIDE.md#debugging) says why). Leave it running and open a second terminal, again in **repository**:
