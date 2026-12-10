@@ -139,9 +139,10 @@ def export_run(store: RunStore, run_id: str, destination: Path) -> None:
     """Publish a checked exchange folder from a consistent view of this run."""
     run, raw_metadata, raw_answers = store.read_run_data(run_id)
     directory = store.path / run.key
-    tasks = load_tasks(store.dataset) if store.dataset.is_file() else {}
+    dataset_path = store.dataset_for(run)
+    tasks = load_tasks(dataset_path) if dataset_path.is_file() else {}
     records = _export_answers(run, raw_answers, tasks)
-    dataset = _dataset_reference(store.dataset, raw_metadata)
+    dataset = _dataset_reference(dataset_path, raw_metadata)
     manifest = _run_manifest(run, directory, raw_metadata, dataset, len(tasks))
     ledger = VerdictStore(directory).read()
     secrets = _private_values(store)
@@ -234,6 +235,10 @@ def _dataset_reference(path: Path, metadata: dict[str, Any]) -> DatasetReference
         return DatasetReference.model_validate(recorded)
     digest = recorded.get("sha256") or sha256(path.read_bytes()).hexdigest()
     filename = recorded.get("file", path.name)
+    if path.suffix == ".jsonl":
+        return DatasetReference(
+            name="Custom tasks", release="local", file=filename, sha256=digest
+        )
     release = "unrecorded"
     sources = path.parent.parent / "sources.toml"
     if sources.is_file():

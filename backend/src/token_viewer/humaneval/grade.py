@@ -17,7 +17,9 @@ from token_viewer.humaneval.verdicts import (
 from token_viewer.humaneval.vocabulary import Oracle
 
 TaskRecords: TypeAlias = dict[str, dict[str, Any]]
+GradeSuites: TypeAlias = dict[Oracle, TaskRecords | None]
 _PLUS_EXCLUSIONS = {"HumanEval/32": "Some plus inputs have a zero leading coefficient."}
+_BASE_ONLY = "The custom dataset provides base tests only."
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,7 @@ def prepare_grade_inputs(
     tasks: TaskRecords,
     requested_task_ids: list[str],
     *,
-    suites: dict[Oracle, TaskRecords],
+    suites: GradeSuites,
 ) -> list[GradeInput]:
     """Match saved answers to tasks and prepare code and tests for each answer.
 
@@ -95,17 +97,22 @@ def grading_identity(
     run_key: str,
     oracle: Oracle,
     tasks: TaskRecords,
-    suite: TaskRecords,
+    suite: TaskRecords | None,
     runner: RunnerEnvironment,
     timeout_seconds: float,
 ) -> VerdictIdentity:
     """Identify the full suite so partial grades can extend the same batch."""
-    exclusions = _PLUS_EXCLUSIONS if oracle == "plus" else {}
+    exclusions: dict[str, str] = {}
+    if oracle == "plus":
+        exclusions = (
+            dict.fromkeys(tasks, _BASE_ONLY) if suite is None else _PLUS_EXCLUSIONS
+        )
+    suite_tests = suite or {}
     tests = {
         task_id: (
             task.get("entry_point"),
             task.get("prompt"),
-            suite.get(task_id, {}).get("test"),
+            suite_tests.get(task_id, {}).get("test"),
         )
         for task_id, task in tasks.items()
         if task_id not in exclusions
@@ -151,11 +158,13 @@ def grade_answer(
     )
 
 
-def _select_tests(task_id: str, suites: dict[Oracle, TaskRecords]) -> list[OracleInput]:
+def _select_tests(task_id: str, suites: GradeSuites) -> list[OracleInput]:
     """Select executable tests and record the exercise's plus exclusion."""
     tests: list[OracleInput] = []
     for oracle, suite in suites.items():
-        if oracle == "plus" and (exclusion := _PLUS_EXCLUSIONS.get(task_id)):
+        if oracle == "plus" and (
+            exclusion := _BASE_ONLY if suite is None else _PLUS_EXCLUSIONS.get(task_id)
+        ):
             tests.append(
                 OracleInput(
                     oracle=oracle,
@@ -164,7 +173,7 @@ def _select_tests(task_id: str, suites: dict[Oracle, TaskRecords]) -> list[Oracl
                 )
             )
             continue
-        test_code = suite.get(task_id, {}).get("test")
+        test_code = (suite or {}).get(task_id, {}).get("test")
         if not isinstance(test_code, str) or not test_code.strip():
             raise ValueError(f"task {task_id!r} has no {oracle} test code")
         tests.append(OracleInput(oracle=oracle, test_code=test_code))

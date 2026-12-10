@@ -101,6 +101,8 @@ uv run python -m token_viewer.humaneval.cli grade RUN_ID
 
 **Change the output limit.** Add `--max-tokens 16` to try a smaller limit. The override applies to that command and produces a separate experiment identity for the changed settings. [One-task probe](DECISIONS.md#try-a-smaller-output-limit)
 
+**Benchmark the five custom tasks.** Add `--dataset custom` when generating echo and Nemotron. Grade each printed run ID, then select the two custom experiments on the comparison page. The custom dataset provides base tests only. [Custom task commands](DECISIONS.md#generate-and-grade-the-five-custom-tasks)
+
 **Status and sharing.** Run `status` from `backend/` to see answer coverage and grading progress. The 20-task Nemotron run is partial across the 164-task benchmark and has complete grading for its 20 saved answers.
 
 ```powershell

@@ -70,6 +70,19 @@ uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--c9
 
 The override changes the generation identity for this experiment. Use the run ID printed by `generate` if you choose a different limit. The experiment picker shows the `max_tokens` value for each configuration.
 
+### Generate and grade the five custom tasks
+
+Run these commands from `backend/`. Both generation commands save answers for all five tasks. If you change the dataset or the generation settings, use the new run IDs printed by `generate`.
+
+```powershell
+uv run python -m token_viewer.humaneval.cli generate echo --dataset custom
+uv run python -m token_viewer.humaneval.cli generate nemotron-openrouter-greedy --dataset custom
+uv run python -m token_viewer.humaneval.cli grade echo-custom--f7b1c4b3dfcb
+uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--760b93b964ef
+```
+
+Select **Echo (custom tasks)** with run `echo-custom--f7b1c4b3dfcb` on the comparison page. The saved Nemotron run `nemotron-openrouter-greedy--9e193e3e329b` shares the current prompts and tests, so it can be used for the demo. Open `Custom/DutchFlagFour` to see the reference swaps and Nemotron's failing input.
+
 ### Check status and share a run
 
 ```powershell
@@ -146,3 +159,6 @@ uv run python -m token_viewer.humaneval.cli import ../exports/nemotron-openroute
 - **Deliberate repeat.** The sampling settings come from `registry.toml`. For `nemotron-openrouter-greedy`, they are `temperature = 0.0`, `top_p = 1.0`, and `max_tokens = 2048`. They contribute to the generation hash whose first 12 characters appear in the run ID. The repeat label is appended after that hash, so both runs share the same experiment identity. [Registry](backend/registry.toml) · [Repeat commands](#repeat-the-nemotron-experiment)
 - **Result.** `repeat-1` sent the same 20 requests again. Five answer texts changed, and all 20 responses came back without reasoning. Both runs passed 20/20 base and 20/20 plus. The page groups them as 2 runs and 2 distinct answer sets. Pass@1 on each side uses the selected run's one answer per task.
 - **Output limit.** On `HumanEval/0`, the 2048-token configuration produced a complete answer in 186 completion tokens and passed both suites. At 16 tokens, the response stopped mid-function with `finish_reason=length`. Both verdicts were `cut_off`, so pass@1 on this one shared task was 1/1 for the original configuration and 0/1 for the 16-token configuration. [Probe commands](#try-a-smaller-output-limit)
+- **Custom dataset.** Binary search returns the first matching index or `-1`. The three- and four-color Dutch flag tasks sort in place. SumMax returns `(sum, maximum)` and tests all three of the proposed postconditions. Fibonacci starts at index zero. The prompts specify the sorting complexity, and the assertions check outputs and in-place updates. [Dataset](backend/tasks/custom.jsonl)
+- **Four-color reference.** The Python solution follows the Dafny algorithm. Four boundaries separate red, white, unclassified, blue, and green. Each iteration shrinks the unclassified region, and every write swaps existing elements. A regression test uses distinct objects with equal ranks to check that the sort preserves their identities. [Reference](backend/tasks/custom.jsonl#L3) · [Regression test](backend/tests/test_humaneval_custom_tasks.py)
+- **Custom results.** Both runs record the filename and SHA-256 in `run.json`. The grader checks that hash before grading and runs only base tests. Echo passed 5/5. Nemotron passed 4/5. Its four-color sort handles `2` and `3` identically and turns `[2, 3]` into `[3, 2]`. Both runs list all five tasks as excluded from plus. [Custom task commands](#generate-and-grade-the-five-custom-tasks)

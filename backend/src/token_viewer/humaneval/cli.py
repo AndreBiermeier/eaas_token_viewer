@@ -4,13 +4,15 @@ import argparse
 import re
 import tomllib
 from collections import Counter
+from datetime import UTC, datetime
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from token_viewer.humaneval.echo import echo_completion
+from token_viewer.humaneval.echo import ECHO_MODEL, echo_completion
 from token_viewer.humaneval.exchange import export_run, import_run
 from token_viewer.humaneval.extract import EXTRACTOR_VERSION
 from token_viewer.humaneval.generation import (
@@ -19,6 +21,7 @@ from token_viewer.humaneval.generation import (
     generate_openrouter,
 )
 from token_viewer.humaneval.grade import (
+    GradeSuites,
     TaskRecords,
     grade_answer,
     grading_identity,
@@ -30,10 +33,12 @@ from token_viewer.humaneval.runner import (
 )
 from token_viewer.humaneval.store import (
     ECHO_RUN,
+    PATH_TO_CUSTOM_TASKS,
     SHARED_RUN,
     RunStore,
     StoredRun,
     load_json_object,
+    write_lock,
 )
 from token_viewer.humaneval.store import (
     PATH_TO_TASKS as PATH_TO_TASKS,
@@ -50,7 +55,7 @@ from token_viewer.humaneval.store import (
 from token_viewer.humaneval.store import (
     save_answers as save_answers,
 )
-from token_viewer.humaneval.verdicts import SavedVerdict, VerdictStore
+from token_viewer.humaneval.verdicts import SavedVerdict, VerdictStore, hash_json
 from token_viewer.humaneval.vocabulary import Oracle, VerdictStatus
 
 PATH_TO_ANSWERS = RUNS_DIRECTORY / ECHO_RUN / "answers.json"
@@ -149,6 +154,7 @@ def _generate_answers(
     *,
     repeat: str | None = None,
     max_tokens: int | None = None,
+    dataset_name: str = "humaneval",
 ) -> tuple[int, int] | GenerationSummary:
     """Generate missing answers for the selected experiment and tasks.
 
@@ -163,7 +169,8 @@ def _generate_answers(
     if not isinstance(experiment, dict):
         raise _GenerateError(f"unknown registry entry {experiment_key!r}")
 
-    tasks = load_tasks(PATH_TO_TASKS)
+    dataset = PATH_TO_CUSTOM_TASKS if dataset_name == "custom" else PATH_TO_TASKS
+    tasks = load_tasks(dataset)
     task_ids = list(dict.fromkeys(requested_task_ids)) or list(tasks)
     missing_ids = [task_id for task_id in task_ids if task_id not in tasks]
     if missing_ids:
@@ -175,7 +182,9 @@ def _generate_answers(
                 raise _GenerateError(
                     "--repeat and --max-tokens apply to OpenRouter experiments."
                 )
-            return _generate_echo(tasks, task_ids)
+            if dataset_name == "custom":
+                return _generate_custom_echo(tasks, task_ids, dataset)
+            return _generate_echo(tasks, task_ids, PATH_TO_ANSWERS)
         case "openrouter":
             settings = OpenRouterExperiment.model_validate(experiment)
             if max_tokens is not None:
@@ -184,7 +193,7 @@ def _generate_answers(
                 experiment_key,
                 settings,
                 {task_id: tasks[task_id]["prompt"] for task_id in task_ids},
-                PATH_TO_TASKS,
+                dataset,
                 RUNS_DIRECTORY,
                 PATH_TO_REGISTRY.with_name(".env"),
                 repeat=repeat,
@@ -193,18 +202,61 @@ def _generate_answers(
             raise _GenerateError(f"unsupported generation route for {experiment_key!r}")
 
 
-def _generate_echo(tasks: TaskRecords, task_ids: list[str]) -> tuple[int, int]:
+def _generate_echo(
+    tasks: TaskRecords, task_ids: list[str], answers_path: Path
+) -> tuple[int, int]:
     """Save tasks missing from the existing echo run."""
-    answers = load_answers(PATH_TO_ANSWERS)
+    answers = load_answers(answers_path)
     saved = 0
     for task_id in task_ids:
         if task_id in answers:
             continue
         task = tasks[task_id]
         answers[task_id] = echo_completion(task["prompt"], task["canonical_solution"])
-        save_answers(answers, PATH_TO_ANSWERS)
+        save_answers(answers, answers_path)
         saved += 1
     return saved, len(task_ids) - saved
+
+
+def _generate_custom_echo(
+    tasks: TaskRecords, task_ids: list[str], dataset: Path
+) -> GenerationSummary:
+    """Save reference answers under an identity for the custom dataset."""
+    dataset_hash = sha256(dataset.read_bytes()).hexdigest()
+    fields = {"route": "echo", "model": ECHO_MODEL, "dataset_sha256": dataset_hash}
+    digest = hash_json(fields)
+    identity = {"hash": digest, "short": digest[:12], "fields": fields}
+    run_id = f"echo-custom--{digest[:12]}"
+    directory = RUNS_DIRECTORY / run_id
+    directory.mkdir(parents=True, exist_ok=True)
+    with write_lock(directory / "generate.lock"):
+        metadata_path = directory / "run.json"
+        metadata = load_json_object(metadata_path)
+        if metadata and metadata.get("generation_identity") != identity:
+            raise _GenerateError(
+                f"A different generation identity already exists in {directory}."
+            )
+        if not metadata:
+            save_answers(
+                {
+                    "run_id": run_id,
+                    "experiment": "echo-custom",
+                    "source": "generated",
+                    "route": "echo",
+                    "model": ECHO_MODEL,
+                    "dataset": {"file": dataset.name, "sha256": dataset_hash},
+                    "generation_identity": identity,
+                    "created": datetime.now(UTC).isoformat(),
+                },
+                metadata_path,
+            )
+        saved, reused = _generate_echo(tasks, task_ids, directory / "answers.json")
+    return GenerationSummary(run_id, saved, reused, 0, None, None, [])
+
+
+def _run_store() -> RunStore:
+    """Use the same bundled datasets as the comparison controller."""
+    return RunStore(RUNS_DIRECTORY, PATH_TO_TASKS, PATH_TO_CUSTOM_TASKS)
 
 
 def _print_generation(summary: tuple[int, int] | GenerationSummary) -> None:
@@ -235,13 +287,20 @@ def _grade_run(
     if not isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("the timeout must be a positive finite number of seconds")
 
-    run = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read_run(run_key)
-    tasks = load_tasks(PATH_TO_TASKS)
-    suites: dict[Oracle, TaskRecords] = {}
+    runs = _run_store()
+    run = runs.read_run(run_key)
+    dataset = runs.dataset_for(run)
+    custom = dataset == PATH_TO_CUSTOM_TASKS
+    if custom and run.dataset_sha256 != sha256(dataset.read_bytes()).hexdigest():
+        raise ValueError(
+            "The saved run uses a different revision of the custom dataset."
+        )
+    tasks = load_tasks(dataset)
+    suites: GradeSuites = {}
     if oracle != "plus":
         suites["base"] = tasks
     if oracle != "base":
-        suites["plus"] = load_tasks(PATH_TO_PLUS_TASKS)
+        suites["plus"] = None if custom else load_tasks(PATH_TO_PLUS_TASKS)
 
     inputs = prepare_grade_inputs(run, tasks, task_ids, suites=suites)
     runner = read_runner_environment()
@@ -289,7 +348,7 @@ def _grade_run(
 
 def _show_status(key: str | None) -> None:
     """Report answer and verdict coverage from the registry and saved runs."""
-    snapshot = RunStore(RUNS_DIRECTORY, PATH_TO_TASKS).read()
+    snapshot = _run_store().read()
     if key is not None:
         runs = [
             run
@@ -306,7 +365,7 @@ def _show_status(key: str | None) -> None:
         for missing in sorted(expected - present):
             print(f"{missing}: missing (no saved run)")
     for run in runs:
-        _show_run_status(run, snapshot.total)
+        _show_run_status(run, snapshot.total_for(run))
     for notice in snapshot.notices:
         print(notice)
 
@@ -362,6 +421,12 @@ def main() -> None:
         "--repeat", metavar="LABEL", help="Start or resume a separate OpenRouter run."
     )
     generate_parser.add_argument(
+        "--dataset",
+        choices=("humaneval", "custom"),
+        default="humaneval",
+        help="Choose the downloaded HumanEval+ or the bundled custom tasks.",
+    )
+    generate_parser.add_argument(
         "--max-tokens",
         type=int,
         metavar="N",
@@ -412,6 +477,7 @@ def main() -> None:
                         args.task_ids,
                         repeat=args.repeat,
                         max_tokens=args.max_tokens,
+                        dataset_name=args.dataset,
                     )
                 )
             except (OSError, EOFError, ValueError) as error:
@@ -419,9 +485,7 @@ def main() -> None:
         case "import":
             try:
                 if args.archive.is_dir():
-                    run_id, imported = import_run(
-                        args.archive, RunStore(RUNS_DIRECTORY, PATH_TO_TASKS)
-                    )
+                    run_id, imported = import_run(args.archive, _run_store())
                     print(
                         f"Imported {run_id}."
                         if imported
@@ -434,9 +498,7 @@ def main() -> None:
         case "export":
             destination = args.output or Path("../exports") / args.run
             try:
-                export_run(
-                    RunStore(RUNS_DIRECTORY, PATH_TO_TASKS), args.run, destination
-                )
+                export_run(_run_store(), args.run, destination)
             except (OSError, EOFError, ValueError, TypeError, KeyError) as error:
                 export_parser.error(str(error))
             print(f"Exported {args.run} to {destination}.")

@@ -23,6 +23,7 @@ from token_viewer.humaneval.vocabulary import (
 
 RUNS_DIRECTORY = Path("runs")
 PATH_TO_TASKS = Path("downloads/HumanEvalPlus.jsonl.gz")
+PATH_TO_CUSTOM_TASKS = Path("tasks/custom.jsonl")
 ECHO_RUN = "echo"
 SHARED_RUN = "gpt-4_temp_0.0"
 EXCHANGE_FORMAT: Final = "eaas-humaneval-run"
@@ -95,9 +96,14 @@ def write_lock(path: Path) -> Iterator[None]:
 
 
 def load_tasks(path: str | Path) -> dict[str, dict[str, Any]]:
-    """Load tasks from the gzip-compressed JSON Lines dataset."""
+    """Load tasks from plain or gzip-compressed JSON Lines."""
+    path = Path(path)
     tasks = {}
-    with gzip.open(path, "rt", encoding="utf-8") as file:
+    with (
+        gzip.open(path, "rt", encoding="utf-8")
+        if path.suffix == ".gz"
+        else path.open(encoding="utf-8")
+    ) as file:
         for line in file:
             task = json.loads(line)
             task_id = task["task_id"]
@@ -150,6 +156,8 @@ class StoredRun:
     declared: dict[str, Any] = field(default_factory=dict)
     sampling: dict[str, Any] = field(default_factory=dict)
     routing: dict[str, Any] | None = None
+    dataset_file: str | None = None
+    dataset_sha256: str | None = None
 
     @property
     def experiment_key(self) -> str:
@@ -171,6 +179,20 @@ class StoreSnapshot:
     task_ids: list[str]
     total: int
     notices: list[str]
+    custom_file: str | None = None
+    custom_task_ids: list[str] = field(default_factory=list)
+
+    def tasks_for(self, run: StoredRun) -> list[str]:
+        """Return the task IDs of the selected run's dataset."""
+        if self.custom_file is not None and run.dataset_file == self.custom_file:
+            return self.custom_task_ids
+        return self.task_ids
+
+    def total_for(self, run: StoredRun) -> int:
+        """Read the selected run's dataset size."""
+        if self.custom_file is not None and run.dataset_file == self.custom_file:
+            return len(self.custom_task_ids)
+        return self.total
 
     @property
     def experiments(self) -> dict[str, list[StoredRun]]:
@@ -184,10 +206,22 @@ class StoreSnapshot:
 class RunStore:
     """Discover saved runs and read their recorded results."""
 
-    def __init__(self, path: Path, dataset: Path) -> None:
+    def __init__(
+        self, path: Path, dataset: Path, custom_dataset: Path | None = None
+    ) -> None:
         """Keep the input paths for subsequent reads."""
         self.path = path
         self.dataset = dataset
+        self.custom_dataset = custom_dataset
+
+    def dataset_for(self, run: StoredRun) -> Path:
+        """Find the bundled dataset named by the run, defaulting to HumanEval+."""
+        if (
+            self.custom_dataset is not None
+            and run.dataset_file == self.custom_dataset.name
+        ):
+            return self.custom_dataset
+        return self.dataset
 
     def read_run(self, key: str) -> StoredRun:
         """Load one run by its saved folder name."""
@@ -219,25 +253,52 @@ class RunStore:
             else:
                 runs[run.key] = run
 
+        default_runs = [
+            run for run in runs.values() if self.dataset_for(run) == self.dataset
+        ]
+        custom_runs = [
+            run for run in runs.values() if self.dataset_for(run) == self.custom_dataset
+        ]
         try:
             tasks = load_tasks(self.dataset)
         except (OSError, EOFError, ValueError, TypeError, KeyError):
             tasks = {}
-            if runs:
+            if default_runs:
                 notices.append(
                     "Benchmark prompts are unavailable. Check the dataset download."
                 )
+        custom_tasks = {}
+        if self.custom_dataset is not None and custom_runs:
+            try:
+                custom_tasks = load_tasks(self.custom_dataset)
+            except (OSError, EOFError, ValueError, TypeError, KeyError):
+                notices.append(
+                    "Custom prompts are unavailable. Check tasks/custom.jsonl."
+                )
         prompts = {
             task_id: prompt
-            for task_id, task in tasks.items()
+            for task_id, task in (tasks | custom_tasks).items()
             if isinstance(prompt := task.get("prompt"), str)
         }
-        stored_ids = {task_id for run in runs.values() for task_id in run.answers}
-        task_ids = [*tasks, *sorted(stored_ids - tasks.keys(), key=task_order)]
+        task_ids = _dataset_task_ids(tasks, default_runs)
         total = len(task_ids)
-        if runs and not tasks:
+        if default_runs and not tasks:
             total = max(total, _HUMANEVAL_TASK_COUNT)
-        return StoreSnapshot(runs, prompts, task_ids, total, notices)
+        return StoreSnapshot(
+            runs,
+            prompts,
+            task_ids,
+            total,
+            notices,
+            self.custom_dataset.name if self.custom_dataset else None,
+            _dataset_task_ids(custom_tasks, custom_runs),
+        )
+
+
+def _dataset_task_ids(tasks: dict[str, Any], runs: list[StoredRun]) -> list[str]:
+    """Keep benchmark order and retain saved tasks if the dataset is unavailable."""
+    stored = {task_id for run in runs for task_id in run.answers}
+    return [*tasks, *sorted(stored - tasks.keys(), key=task_order)]
 
 
 def task_order(task_id: str) -> tuple[str, int, str]:
@@ -275,7 +336,7 @@ def _stored_run(
                     task_id: _echo_answer(record) for task_id, record in records.items()
                 },
             )
-        case "generated" if metadata.get("route") == "openrouter":
+        case "generated" if metadata.get("route") in ("openrouter", "echo"):
             return _recorded_run(key, metadata, records, "generated")
         case "imported":
             provenance = metadata.get("provenance", {})
@@ -330,6 +391,7 @@ def _recorded_run(
     )
     sampling = _object(metadata.get("sampling") or fields.get("sampling") or request)
     provenance = _object(metadata.get("provenance"))
+    dataset = _object(metadata.get("dataset"))
     return StoredRun(
         key=key,
         source=source,
@@ -344,6 +406,8 @@ def _recorded_run(
         declared=_object(metadata.get("declared") or provenance.get("declared")),
         sampling={name: sampling[name] for name in SAMPLING_FIELDS if name in sampling},
         routing=_object(request.get("provider")) or None,
+        dataset_file=dataset.get("file"),
+        dataset_sha256=dataset.get("sha256"),
         answers=answers,
     )
 

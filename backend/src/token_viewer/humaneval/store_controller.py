@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from token_viewer.humaneval.controller import CommandError, ComparisonController
 from token_viewer.humaneval.store import (
     ECHO_RUN,
+    PATH_TO_CUSTOM_TASKS,
     SHARED_RUN,
     RunStore,
     StoredAnswer,
@@ -87,7 +88,7 @@ class StoreComparisonController(ComparisonController):
     def select_task(self, task_id: str) -> ComparisonViewModel:
         """Select a benchmark task for both sides."""
         snapshot = self._store.read()
-        if task_id not in snapshot.task_ids:
+        if task_id not in snapshot.task_ids and task_id not in snapshot.custom_task_ids:
             raise CommandError(f"There is no task {task_id!r} in the comparison.")
         self._task_id = task_id
         return self._view(snapshot)
@@ -124,6 +125,17 @@ class StoreComparisonController(ComparisonController):
         selected = self._selected_runs(snapshot)
         experiments = snapshot.experiments
         left, right = selected["left"], selected["right"]
+        task_ids = (
+            list(
+                dict.fromkeys(
+                    task_id
+                    for run in (left, right)
+                    if run is not None
+                    for task_id in snapshot.tasks_for(run)
+                )
+            )
+            or snapshot.task_ids
+        )
         notices = snapshot.notices.copy()
         left_verdicts = self._read_verdicts(left, notices)
         right_verdicts = self._read_verdicts(right, notices)
@@ -138,7 +150,7 @@ class StoreComparisonController(ComparisonController):
                 shared=_has_answer(left, task_id) and _has_answer(right, task_id),
                 same_prompt=_same_prompt(left, right, task_id),
             )
-            for task_id in snapshot.task_ids
+            for task_id in task_ids
         ]
         comparable = any(task.shared for task in tasks)
         comparison_note = (
@@ -152,8 +164,8 @@ class StoreComparisonController(ComparisonController):
             )
 
         task_id = self._task_id
-        if task_id not in snapshot.task_ids:
-            task_id = next(iter(snapshot.task_ids), None)
+        if task_id not in task_ids:
+            task_id = next(iter(task_ids), None)
         return ComparisonViewModel(
             title="HumanEval+ comparison",
             notice=" ".join(notices) or None,
@@ -166,12 +178,24 @@ class StoreComparisonController(ComparisonController):
                     name=_experiment_name(runs[0]),
                     runs=len(runs),
                     answered=max(run.answered for run in runs),
-                    total=snapshot.total,
+                    total=snapshot.total_for(runs[0]),
                 )
                 for key, runs in experiments.items()
             ],
-            left=_side_view("left", left, experiments, snapshot.total, left_scores),
-            right=_side_view("right", right, experiments, snapshot.total, right_scores),
+            left=_side_view(
+                "left",
+                left,
+                experiments,
+                snapshot.total_for(left) if left is not None else snapshot.total,
+                left_scores,
+            ),
+            right=_side_view(
+                "right",
+                right,
+                experiments,
+                snapshot.total_for(right) if right is not None else snapshot.total,
+                right_scores,
+            ),
             comparable=comparable,
             comparison_note=comparison_note,
             tasks=tasks,
@@ -180,8 +204,8 @@ class StoreComparisonController(ComparisonController):
             else TaskDetail(
                 task_id=task_id,
                 prompt=snapshot.prompts.get(task_id),
-                position=snapshot.task_ids.index(task_id) + 1,
-                count=len(snapshot.task_ids),
+                position=task_ids.index(task_id) + 1,
+                count=len(task_ids),
                 left=_task_side(left, task_id, left_verdicts),
                 right=_task_side(right, task_id, right_verdicts),
             ),
@@ -202,10 +226,13 @@ class StoreComparisonController(ComparisonController):
 
 def _experiment_name(run: StoredRun) -> str:
     """Label an experiment using its source and recorded model name."""
+    custom = run.dataset_file == PATH_TO_CUSTOM_TASKS.name
     if run.route == "echo" or run.key == ECHO_RUN:
-        return "Echo (reference solution)"
+        return "Echo (custom tasks)" if custom else "Echo (reference solution)"
     if run.experiment:
         max_tokens = run.sampling.get("max_tokens")
+        if custom:
+            return f"{run.experiment} (custom tasks, max_tokens={max_tokens})"
         if max_tokens is not None:
             return f"{run.experiment} (max_tokens={max_tokens})"
         return run.experiment
