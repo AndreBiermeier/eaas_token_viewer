@@ -5,7 +5,7 @@ comparison, so that adding the comparison changes no line of the other one.
 """
 
 from token_viewer.humaneval.controller import ComparisonController
-from token_viewer.humaneval.fake_controller import FakeComparisonController
+from token_viewer.humaneval.real_controller import StoreComparisonController
 
 
 def build_comparison_controller() -> ComparisonController:
@@ -14,6 +14,6 @@ def build_comparison_controller() -> ComparisonController:
     # keep it quick and offline. Read the store when a command runs, not here.
     # One route test asks the mounted comparison for its view-model: your
     # controller's view_model() must also work before any run exists.
-    # Yours: replace FakeComparisonController() with your own controller,
+    # Yours: replace StoreComparisonController() with your own controller,
     # built on your model, both in modules of your own in this package.
-    return FakeComparisonController()
+    return StoreComparisonController()

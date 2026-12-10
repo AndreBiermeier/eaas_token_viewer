@@ -56,14 +56,14 @@ def test_the_echo_gives_back_the_prompt_and_the_reference_solution() -> None:
     assert extract_code(content) == prompt + solution
 
 
-def test_known_gap_a_closing_fence_on_the_last_line_of_code() -> None:
-    """Right as text, but the closing backticks follow the code: no code."""
+def test_a_closing_fence_on_the_last_line_of_code() -> None:
+    """Closing backticks may follow the final code line without a newline."""
     content = f"{FENCE}python\n{CODE.rstrip()}{FENCE}"
-    assert extract_code(content) is None
+    assert extract_code(content) == CODE.rstrip()
 
 
-def test_known_gap_an_example_before_the_function() -> None:
-    """Right as text, but the first block is an example: the wrong code."""
+def test_an_example_before_the_function_is_skipped() -> None:
+    """A fenced usage example does not replace the later function block."""
     example = "print(add(1, 2))\n"
     content = f"Usage first:\n\n{block(example)}\n\nThe function:\n\n{block(CODE)}"
-    assert extract_code(content) == example
+    assert extract_code(content) == CODE
