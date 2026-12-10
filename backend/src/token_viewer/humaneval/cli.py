@@ -144,7 +144,7 @@ class _GenerateError(ValueError):
 
 
 def _generate_answers(
-    experiment_key: str, requested_task_ids: list[str]
+    experiment_key: str, requested_task_ids: list[str], *, repeat: str | None = None
 ) -> tuple[int, int] | GenerationSummary:
     """Generate missing answers for the selected experiment and tasks.
 
@@ -165,6 +165,10 @@ def _generate_answers(
 
     match experiment.get("route"):
         case "echo":
+            if repeat is not None:
+                raise _GenerateError(
+                    "--repeat is available for OpenRouter experiments."
+                )
             return _generate_echo(tasks, task_ids)
         case "openrouter":
             return generate_openrouter(
@@ -174,6 +178,7 @@ def _generate_answers(
                 PATH_TO_TASKS,
                 RUNS_DIRECTORY,
                 PATH_TO_REGISTRY.with_name(".env"),
+                repeat=repeat,
             )
         case _:
             raise _GenerateError(f"unsupported generation route for {experiment_key!r}")
@@ -344,6 +349,9 @@ def main() -> None:
     generate_parser.add_argument(
         "task_ids", nargs="*", metavar="TASK_ID", help="Task IDs (default: all tasks)"
     )
+    generate_parser.add_argument(
+        "--repeat", metavar="LABEL", help="Start or resume a separate OpenRouter run."
+    )
     import_parser = commands.add_parser(
         "import", help="Import an archive or exchange folder."
     )
@@ -383,7 +391,11 @@ def main() -> None:
     match args.command:
         case "generate":
             try:
-                _print_generation(_generate_answers(args.experiment, args.task_ids))
+                _print_generation(
+                    _generate_answers(
+                        args.experiment, args.task_ids, repeat=args.repeat
+                    )
+                )
             except (OSError, EOFError, ValueError) as error:
                 generate_parser.error(str(error))
         case "import":

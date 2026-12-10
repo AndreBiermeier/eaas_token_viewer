@@ -54,6 +54,8 @@ def generate_openrouter(
     dataset: Path,
     runs_directory: Path,
     env_file: Path,
+    *,
+    repeat: str | None = None,
 ) -> GenerationSummary:
     """Save answers by generation identity and retry failed tasks on later calls."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", experiment_key):
@@ -62,6 +64,10 @@ def generate_openrouter(
         )
     if unknown := settings.sampling.keys() - SAMPLING_FIELDS:
         raise ValueError(f"Unknown sampling fields: {', '.join(sorted(unknown))}.")
+    if repeat is not None and not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", repeat):
+        raise ValueError(
+            "Use lowercase letters, digits, '-' and '_' in the repeat label."
+        )
 
     request_settings: dict[str, Any] = {
         "model": settings.model,
@@ -82,6 +88,8 @@ def generate_openrouter(
     digest = hash_json(fields)
     identity = {"hash": digest, "short": digest[:12], "fields": fields}
     run_id = f"{experiment_key}--{digest[:12]}"
+    if repeat is not None:
+        run_id = f"{run_id}--{repeat}"
     directory = runs_directory / run_id
     metadata_file = directory / "run.json"
     answers_file = directory / "answers.json"

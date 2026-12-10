@@ -12,6 +12,7 @@ import requests
 
 from token_viewer.humaneval import cli, openrouter
 from token_viewer.humaneval.store import RunStore
+from token_viewer.humaneval.store_controller import StoreComparisonController
 
 EXPERIMENT = "nemotron-openrouter-greedy"
 FAKE_KEY = "test-openrouter-credential"
@@ -149,6 +150,42 @@ def test_generation_retries_only_failed_tasks_and_keeps_cutoff_answers(
     assert post.call_args.kwargs["json"]["max_tokens"] == 1024
     assert len(list(runs.iterdir())) == 2
     assert answers_file.read_bytes() == before
+
+
+def test_named_repeat_reuses_the_experiment_but_has_its_own_answers(
+    local_run: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Request the same task twice deliberately and resume the second run by label."""
+    runs, dataset, _ = local_run
+    arguments = [*sys.argv, "HumanEval/0"]
+    monkeypatch.setattr(sys, "argv", arguments)
+    with patch.object(requests, "post", return_value=_answer(SOLUTION)) as post:
+        cli.main()
+    post.assert_called_once()
+    original_request = post.call_args.kwargs["json"]
+    (original,) = runs.iterdir()
+    saved_answer = (original / "answers.json").read_bytes()
+
+    monkeypatch.setattr(sys, "argv", [*arguments, "--repeat", "repeat-1"])
+    with patch.object(requests, "post", return_value=_answer(SOLUTION)) as post:
+        cli.main()
+        post.assert_called_once()
+        assert post.call_args.kwargs["json"] == original_request
+        cli.main()
+        post.assert_called_once()
+
+    repeated = runs / f"{original.name}--repeat-1"
+    assert (repeated / "answers.json").is_file()
+    assert (original / "answers.json").read_bytes() == saved_answer
+    store = RunStore(runs, dataset)
+    assert (
+        store.read_run(original.name).generation_identity
+        == store.read_run(repeated.name).generation_identity
+    )
+    view = StoreComparisonController(store).select_run("left", repeated.name)
+    assert view.left.provenance is not None
+    assert view.left.provenance.runs == 2
+    assert view.left.provenance.distinct_answer_sets == 1
 
 
 def test_rate_limit_stops_and_persists_retry_without_saving_credentials(

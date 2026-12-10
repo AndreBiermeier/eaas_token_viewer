@@ -97,6 +97,8 @@ The command prints the run ID and the saved, reused, and failed counts. Check th
 uv run python -m token_viewer.humaneval.cli grade RUN_ID
 ```
 
+**Deliberate repeat.** Add `--repeat repeat-1` to the Nemotron generate command to request a fresh answer set with the same generation settings. The label is appended to the run ID after the generation hash. A later call with the same label resumes that repeat. [Repeat commands](DECISIONS.md#repeat-the-nemotron-experiment)
+
 **Status and sharing.** Run `status` from `backend/` to see answer coverage and grading progress. The 20-task Nemotron run is partial across the 164-task benchmark and has complete grading for its 20 saved answers.
 
 ```powershell

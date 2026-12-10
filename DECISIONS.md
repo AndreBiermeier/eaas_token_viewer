@@ -47,6 +47,18 @@ Changing the Nemotron settings changes the run ID. Use the ID printed by `genera
 uv run python -m token_viewer.humaneval.cli grade echo HumanEval/0 --oracle base
 ```
 
+### Repeat the Nemotron experiment
+
+Run these from `backend/`. A repeat label starts a separate run with the same generation identity. Use the same label to resume that repeat.
+
+```powershell
+$tasks = 0..19 | ForEach-Object { "HumanEval/$_" }
+uv run python -m token_viewer.humaneval.cli generate nemotron-openrouter-greedy @tasks --repeat repeat-1
+uv run python -m token_viewer.humaneval.cli grade nemotron-openrouter-greedy--2a12f7b50599--repeat-1
+```
+
+In the comparison page, select the Nemotron experiment on both sides and choose a different run on each side.
+
 ### Check status and share a run
 
 ```powershell
@@ -117,3 +129,8 @@ uv run python -m token_viewer.humaneval.cli import ../exports/nemotron-openroute
 - **Comparison and provenance.** The controller defaults to Nemotron and the shared GPT-4 run when available. Their base comparison is 20/20 for both models. On plus, Nemotron passes 20/20 and GPT-4 passes 19/20. The controller reads the saved request and verdicts, groups runs by generation identity, and counts distinct sets by task ID, answer status, content, and reasoning. Declared checkpoint fields come from the run metadata. Reported providers and models come from the answer records. [Comparison controller](backend/src/token_viewer/humaneval/store_controller.py)
 - **Status.** The CLI reports answer coverage against the dataset and grading progress for each oracle against the saved answers. The Nemotron run is partial at 20/164 answers and has complete grading for both suites at 20/20. The status shows deliberately excluded tasks separately. [Commands](#check-status-and-share-a-run)
 - **Sharing.** The export translates the local answer file and verdict ledger into the course's JSON Lines format. Each grading version has its own folder, and the active marker preserves which one the page displays. The exporter checks for configured keys, authorization headers and local paths. The importer validates manifests and hashes before publishing a complete folder. A repeated import of an identical exchange is reusable, and a conflicting run ID raises an error. [Exchange format](HUMANEVAL.md#7-the-exchange-format-version-1)
+
+## Milestone 5
+
+- **Deliberate repeat.** The sampling settings come from `registry.toml`. For `nemotron-openrouter-greedy`, they are `temperature = 0.0`, `top_p = 1.0`, and `max_tokens = 2048`. They contribute to the generation hash whose first 12 characters appear in the run ID. The repeat label is appended after that hash, so both runs share the same experiment identity. [Registry](backend/registry.toml) · [Repeat commands](#repeat-the-nemotron-experiment)
+- **Result.** `repeat-1` sent the same 20 requests again. Five answer texts changed, and all 20 responses came back without reasoning. Both runs passed 20/20 base and 20/20 plus. The page groups them as 2 runs and 2 distinct answer sets. Pass@1 on each side uses the selected run's one answer per task.
